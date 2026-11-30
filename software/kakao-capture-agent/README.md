@@ -6,6 +6,14 @@ VoyagerI (formerly KakaoTalk Capture Agent) is a Windows desktop application for
 
 **Run Image Test**, under **Test tools**, accepts a saved capture, runs the existing unified API workflow, and shows its response in **Output** without sending a KakaoTalk reply. It requires no selected chat window.
 
+Vision image preparation enlarges the complete screenshot 2×, then applies mild local
+contrast and edge sharpening to help expose faint text. Brightness adjustments are
+bounded; bubble colors and positions are retained, and original captures/previews
+remain untouched. The same preparation runs for startup, before/after comparisons,
+saved-image analysis and Test Workflow. It does not crop messages, binarize text,
+or reconstruct missing characters. This improves image contrast but does not verify
+OCR spelling or completeness. Real-capture OCR accuracy still needs validation.
+
 **Validation status:** the release workflow runs automated tests and a synthetic startup check of the packaged executable on Windows. Real KakaoTalk behavior, mixed-DPI window detection, sign-in startup, and unattended operation require the manual checks in [TESTING.md](TESTING.md). Releases remain prereleases until those checks are completed.
 
 The app uses the VoyagerI logo in its header, window, Windows taskbar and executable. See [branding and Windows icon setup](docs/voyageri-branding.md). New Windows release assets use the VoyagerI name; older release assets retain their original names.
