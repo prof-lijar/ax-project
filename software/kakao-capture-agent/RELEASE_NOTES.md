@@ -1,5 +1,11 @@
 Download `VoyagerI-v<VERSION>-windows-x64.exe` from Assets and double-click it on Windows 10/11 (64-bit). Python, uv, and a separate installation step are not required. First launch may take a moment while bundled libraries unpack.
 
+## v0.1.0-rc.56 — 2026-11-30
+
+Incoming-action screenshot screening retries connection failures and timeouts up to twice, waiting 5 and 10 seconds before retrying the same screenshots. Stop cancels the retry wait. If all three attempts fail, the agent pauses and reports the exhausted attempts. Retry attempts are recorded in the diagnostic log.
+
+This change is limited to screening. AX768 operations, KakaoTalk submissions, HTTP-error handling and the existing malformed-analysis retry policy remain unchanged.
+
 ## v0.1.0-rc.55 — 2026-11-27
 
 Vision requests now enlarge the complete screenshot to twice its width and height before sending it to the configured model. This applies to startup snapshots, before/after comparisons, saved-image analysis and Test Workflow. Original captures and previews remain unchanged; no message cropping is applied.
