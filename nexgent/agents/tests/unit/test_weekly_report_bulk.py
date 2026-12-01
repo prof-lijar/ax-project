@@ -258,7 +258,7 @@ async def test_bulk_runner_exports_manifest_jsonl_markdown_and_json(tmp_path) ->
     assert [record.ward_id for record in report_store.records] == [101, 102, 103]
     assert all(
         json.loads(record.report_data_json)["template_version"]
-        == "weekly-report-v5"
+        == "weekly-report-v6"
         for record in report_store.records
     )
     assert status.export is not None
@@ -283,7 +283,7 @@ async def test_bulk_runner_exports_manifest_jsonl_markdown_and_json(tmp_path) ->
         assert "# 주간 생활 리포트" in archive.read("reports/101.md").decode()
         first_report = json.loads(reports_jsonl.splitlines()[0])
         assert first_report["template_data"]["template_version"] == (
-            "weekly-report-v5"
+            "weekly-report-v6"
         )
         assert first_report["template_data"]["title"] == "주간 생활 리포트"
         assert first_report["markdown"].startswith("# 주간 생활 리포트")

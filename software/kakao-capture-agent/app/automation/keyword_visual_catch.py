@@ -1,6 +1,7 @@
 """Read changed frames in memory before admitting incoming actions to the reply queue."""
 
 import json
+import logging
 import threading
 import time
 from collections import deque
@@ -8,7 +9,7 @@ from concurrent.futures import ThreadPoolExecutor
 from dataclasses import asdict, replace
 
 from app.api.incoming_llm import IncomingAnalysisError, IncomingMessage, automated_text
-from app.api.workflow_llm import check_cancel
+from app.api.workflow_llm import LLMConnectionError, check_cancel
 from app.api.workflow_requests import extract_sources, installation_header, kakao_command
 from app.automation.queued_visual_catch import QueuedVisualCatchWorkflow
 from app.models import StorageFull
@@ -56,6 +57,20 @@ class KeywordVisualCatchWorkflow(QueuedVisualCatchWorkflow):
         for attempt in range(1, self.jobs.max_analysis_attempts + 1):
             try:
                 return self.read_action(llm, before, after, startup, cancel)
+            except LLMConnectionError:
+                # Screening has no business or send side effects. Retry this same
+                # frame pair only; API execution and reply submission are untouched.
+                if attempt == self.jobs.max_analysis_attempts:
+                    raise LLMConnectionError(
+                        f"LLM screening connection failed or timed out after {attempt} attempts; nothing sent"
+                    ) from None
+                delay = 5 * attempt
+                logging.getLogger("kakao").warning(
+                    "LLM screening connection failed or timed out; retry %s/%s in %ss",
+                    attempt, self.jobs.max_analysis_attempts - 1, delay,
+                )
+                cancel.wait(delay)
+                check_cancel(cancel)
             except IncomingAnalysisError:
                 if attempt == self.jobs.max_analysis_attempts:
                     raise

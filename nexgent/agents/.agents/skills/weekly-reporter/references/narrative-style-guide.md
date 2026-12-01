@@ -16,15 +16,16 @@ The LLM receives only report-facing, Python-verified weekly data:
 - activity-detection, everyday-pattern, `실내 환경`, and `기기 상태` status,
   description, and short summary; the first two remain separate qualitative
   inputs even though the rendered report combines them under `생활 활동`;
+- the selected qualitative sleep finding when available;
 - already-approved guardian-action titles.
 
 Do not send raw rows, totals, ratios, thresholds, dates, sensor measurements,
-management notes, risk-management data, sleep data, dispatch data, `summary_outline`,
+management notes, risk-management data, raw sleep data, dispatch data, `summary_outline`,
 `required_topics`, or Python-composed summary sentences to the LLM.
 
 ## Prompt and output
 
-Prompt version `weekly-korean-free-summary-v28` extends the product-owner
+Prompt version `weekly-korean-free-summary-v29` extends the product-owner
 system prompt with production feedback rules, then replaces
 `{{WEEKLY_REPORT_DATA}}` with the validated JSON payload. The model returns
 only the completed Korean summary body, not JSON and not separate headline,
@@ -78,7 +79,7 @@ When a usable subscriber display name is supplied, include it in the opening.
 If the subscriber is named again later, repeat the actual name rather than
 using `가입자님`, `대상자님`, `어르신`, or `고객님`.
 
-When complete lifestyle-information reception is absent and deterministic
+When there is no independent sleep finding, complete lifestyle-information reception is absent, and deterministic
 `기기 상태` is `자료 없음`, send the model only the subscriber, the reception
 absence marker, and the approved power check. Do not send or summarize overall
 score-band, activity, environment, or record results for this case. The summary
@@ -106,7 +107,7 @@ Markdown, bullets, or explanatory wrapper. It must not contain:
 - `GOOD`, `CAUTION`, or `RISK`;
 - stiff administrative endings such as `습니다`, `입니다`, `합니다`, or
   `됩니다`;
-- sleep or dispatch wording; or
+- unsupported sleep claims or dispatch wording; or
 - unsupported medical, safety, cause, or emergency interpretation;
 - alarming or rushed words such as `위급`, `긴급`, `즉시`, `서둘러`, `급히`,
   `심각`, `비상`, `경고`, `불안`, `우려`, or `염려`; or
@@ -125,7 +126,7 @@ that contradicts an attention signal. Also reject the forbidden categorical
 word, rushed or alarming wording, and exclamation marks. Allow one bounded
 correction request containing only safe validation feedback.
 
-For complete reception absence, require those two sentences and reject any
+For complete reception absence with no verified sleep finding, require those two sentences and reject any
 generic lifestyle assessment or unrelated sensor interpretation. Require a
 known usable subscriber name and reject generic substitute honorifics.
 

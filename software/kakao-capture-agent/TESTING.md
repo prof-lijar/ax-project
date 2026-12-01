@@ -1,5 +1,62 @@
 # Validation and Windows acceptance
 
+## rc.57 local Windows build — 2026-11-30
+
+Built the Windows x64 executable locally using cached Windows Python 3.12.10
+and PyInstaller under Wine, from rc.56 plus the bounded OCR image preprocessing.
+The build and tests used isolated copies of the rc.56 Wine environment, including
+its native Windows runtime DLLs. Source and packaged startup checks each passed
+all ten checks. PE inspection confirmed the GUI subsystem, x64 architecture and
+rc.57 version metadata. All 61 bundled application modules and the PowerShell/SQLite
+resources matched the release source.
+
+The complete Windows suite under Wine produced **933 passed and 3 failed**.
+The failures match rc.56: `test_native_readonly_transcript_excludes_composer_and_reads_korean`
+and both `test_windows_helper_with_real_windowless_qml_editor` cases. No tests
+were removed or bypassed. Real KakaoTalk and OCR accuracy still need on-device
+validation; this remains an unsigned prerelease.
+
+Executable SHA-256: `568537282ca3ee9bfa6b22da7b8d03c50ffc774442b6e9c5084094908992627e`.
+
+## Vision text preprocessing — 2026-11-30
+
+Added bounded luminance contrast and sharpening after the existing 2× resize.
+Targeted validation: **139 passed** across `test_vision_image.py`, `test_incoming.py`,
+`test_workflow.py`, `test_keyword_screen_retry.py` and `test_saved_image_workflow.py`.
+Ruff passed for the changed preprocessing module and tests. The run reported nine
+existing Qt drag-event deprecation warnings.
+
+Synthetic light/dark text checks verify increased contrast, retention of connected
+digit/punctuation components, unchanged flat bubble backgrounds, bounded pixel
+adjustments, source preservation and image limits. Visually inspected a synthetic
+Korean command with a name, address, slashes, hyphen, underscore and leading zeros.
+This is not an OCR accuracy benchmark. No live model or business workflow was run.
+Windows packaged validation is recorded in the rc.57 section above.
+
+Remaining acceptance: compare transcription against manually checked real KakaoTalk
+captures using the configured vision model, including dense batches, small fonts,
+dark themes and ambiguous Korean characters. Use an extraction-only harness;
+Run Image Test also executes the business API and is not a read-only OCR benchmark.
+
+## rc.56 local Windows build — 2026-11-30
+
+Built the Windows x64 executable locally with cached Windows Python 3.12.10
+and PyInstaller under Wine, from rc.55 plus the bounded screening retry change.
+Source and packaged startup checks each passed all ten checks. PE inspection
+confirmed the GUI subsystem, x64 architecture and rc.56 version metadata.
+All 61 bundled application modules and the PowerShell/SQLite resources matched
+the release source.
+
+The complete Windows test run under Wine produced **927 passed and 3 failed**,
+including all eight new screening retry tests passing. The three failures are
+the same native accessibility cases documented for rc.55:
+`test_native_readonly_transcript_excludes_composer_and_reads_korean` and both
+`test_windows_helper_with_real_windowless_qml_editor` cases. No tests were
+removed or bypassed. Real KakaoTalk behavior still requires on-device validation;
+this remains an unsigned prerelease.
+
+Executable SHA-256: `75077763fb7f59170c4ea58d93e0f7dfc4cbd8e358bfffccfc8a07cf2f93bbbe`.
+
 ## rc.55 local Windows build — 2026-11-27
 
 Built the Windows x64 executable locally with cached Windows Python 3.12.10

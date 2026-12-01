@@ -95,7 +95,7 @@ def test_approved_sheet_example_renders_exact_markdown_template() -> None:
         narrative,
         "llm",
         NarrativeGenerationMetadata(
-            prompt_version="weekly-korean-free-summary-v28",
+            prompt_version="weekly-korean-free-summary-v29",
             validation_status="passed",
         ),
     )
@@ -103,7 +103,7 @@ def test_approved_sheet_example_renders_exact_markdown_template() -> None:
     expected = _HUMAN_GOOD_SAMPLE.read_text(encoding="utf-8").rstrip("\n")
     assert report.markdown == expected
     assert report.template_data.model_dump(mode="json") == {
-        "template_version": "weekly-report-v5",
+        "template_version": "weekly-report-v6",
         "title": "주간 생활 리포트",
         "basic_info": {
             "subscriber_name": "[넥스터]_김동현",
@@ -125,6 +125,23 @@ def test_approved_sheet_example_renders_exact_markdown_template() -> None:
             "쾌적했으니 평소처럼 지켜봐 주세요."
         ),
         "generation_notice": None,
+        "sleep_pattern": {
+            "title": "수면 패턴",
+            "status": "자료 없음",
+            "description": "지난 주는 수면 패턴을 살펴볼 정보가 부족했어요.",
+            "tag": "정보 부족",
+            "template_id": None,
+            **{
+                key: {"title": title, "metrics": {
+                    "current_week": None, "previous_week": None,
+                    "current_week_display": "-", "previous_week_display": "-",
+                }}
+                for key, title in [
+                    ("average_sleep_duration", "평균 수면 시간"),
+                    ("average_night_awakenings", "평균 새벽 각성"),
+                ]
+            },
+        },
         "living_activity": {
             "title": "생활 활동",
             "descriptions": [
@@ -579,7 +596,7 @@ async def test_report_uses_guardian_facing_section_template() -> None:
     assert "점수 범위:" not in report.markdown
     assert "## 한주 총평" in report.markdown
     assert "이번 주에는" not in report.markdown
-    assert "수면" not in report.markdown
+    assert "## 수면 패턴" in report.markdown
     assert "출동" not in report.markdown
     assert "## 생활 활동\n\n설명:" in report.markdown
     assert "- 활동은 비슷한 수준으로 이어졌어요." in report.markdown
@@ -743,7 +760,7 @@ async def test_report_labels_available_device_rows_without_claiming_no_data() ->
 
 @pytest.mark.parametrize("night_awake_count", [None, 0.0])
 @pytest.mark.asyncio
-async def test_report_omits_sleep_section_regardless_of_source_metrics(
+async def test_report_displays_missing_sleep_with_only_legacy_device_metrics(
     night_awake_count: float | None,
 ) -> None:
     source = await MockWeeklyReportSourceRepository().load(
@@ -796,7 +813,7 @@ async def test_report_omits_sleep_section_regardless_of_source_metrics(
         NarrativeGenerationMetadata(prompt_version="test", validation_status="passed"),
     )
 
-    assert "수면 패턴" not in report.markdown
+    assert "## 수면 패턴" in report.markdown
     assert "평균 취침 시간" not in report.markdown
     assert "출동" not in report.markdown
     assert "## 생활 활동" in report.markdown

@@ -198,9 +198,25 @@ def test_unknown_member_write_retains_verified_as_result():
     assert normalized['member_note']['status']=='unknown'
 
 
-def test_no_member_write_after_failed_as():
+def test_failed_as_member_receipt_requires_matching_target_row():
     result=payload();result.update(status='failed',as_update={'status':'failed','verified':False})
     with pytest.raises(ValueError):normalize(result)
+
+
+@pytest.mark.parametrize('master,accepted', [
+    ('서울 서초구 헌릉로8길 58 (서초더샵포레)', True),
+    ('서울 서초구 헌릉로8길 58-1 (서초더샵포레)', False),
+    ('서울 서초구 헌릉로8길 58 (101동)', False),
+])
+def test_member_receipt_accepts_short_road_address(master, accepted):
+    result = payload()
+    result['roster']['address'] = '헌릉로 8길58'
+    result['member_note']['address'] = master
+    if accepted:
+        assert normalize(result)['member_note']['address'] == master
+    else:
+        with pytest.raises(ValueError):
+            normalize(result)
 
 
 @pytest.mark.parametrize('address,accepted', [
@@ -226,3 +242,31 @@ def test_old_note_policy_cannot_execute_from_web(monkeypatch, mode):
     client, requests = setup(monkeypatch, note_mode=mode)
     assert client.post(PATH, json=BODY, headers=authenticated_headers()).status_code == 409
     assert not requests
+
+
+@pytest.mark.parametrize("lookup,update", [("failed","skipped"), ("found","failed"), ("found","unknown")])
+def test_verified_location_note_coexists_with_as_failure(lookup, update):
+    result = payload()
+    result["status"] = "failed"
+    if lookup == "failed":
+        result["as_lookup"] = {"status": "failed"}
+    result["as_update"] = {"status": update, "verified": False, "row": result["as_lookup"].get("row")}
+    assert normalize(result)["member_note"]["verified"]
+    result["status"] = "completed"
+    with pytest.raises(ValueError):
+        normalize(result)
+
+
+@pytest.mark.parametrize("change", [{}, {"member_id": 13}, {"reference": "다른로 1"}, {"stored": "다른로 1"}])
+def test_address_review_is_bound_to_roster_and_member(change):
+    result = payload()
+    reference = result["roster"]["address"]
+    stored = reference + ", 101동 301호 (가상아파트)"
+    result["member_note"].update(address=stored, address_review={
+        "reference": reference, "stored": stored, "member_id": 12, **change,
+    })
+    if change:
+        with pytest.raises(ValueError, match="Address review"):
+            normalize(result)
+    else:
+        assert normalize(result)["member_note"]["address_review"]["stored"] == stored

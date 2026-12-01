@@ -36,6 +36,14 @@ WHERE ward_id = ANY($1::bigint[]) AND date >= $2 AND date < $3
 ORDER BY ward_id, date, device_id
 """
 
+SLEEP_NIGHTS_SQL = """
+SELECT ward_id, night_date, sleep_at, wake_at, night_awake_count,
+       evidence ->> 'usual_sleep' AS usual_sleep,
+       evidence ->> 'usual_wake' AS usual_wake
+FROM ansimk.analysis_wardsleepnight
+WHERE ward_id = ANY($1::bigint[]) AND night_date >= $2 AND night_date < $3
+"""
+
 PREVIOUS_ACTIVITY_COUNTS_SQL = """
 SELECT ward_id,
        report_data #> '{living_activity,activity_detection,metrics,current_week}'

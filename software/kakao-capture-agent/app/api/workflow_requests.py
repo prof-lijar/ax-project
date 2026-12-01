@@ -51,7 +51,7 @@ def kakao_command(message, sender="", received_date=""):
     request = {"workflow_id": workflow, "message": message, "source": "kakao"}
     if workflow in MANAGER_WORKFLOWS and sender:
         request["manager"] = sender
-    if workflow in {"device_loss", "fault_confirmation"} and received_date:
+    if workflow in {"device_loss", "fault_confirmation", "device_collection"} and received_date:
         request["received_date"] = received_date
     return request
 

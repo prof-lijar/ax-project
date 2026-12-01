@@ -59,6 +59,9 @@ def report(updates=None, previous_updates=None):
         "template_fallback",
         NarrativeGenerationMetadata(prompt_version="test", validation_status="passed"),
     ).template_data.model_dump(mode="json")
+    # This migration operates on historical v5 payloads.
+    result["template_version"] = "weekly-report-v5"
+    del result["sleep_pattern"]
     for item in result["guardian_actions"]["items"]:
         if item["template_id"] and item["template_id"] != "GUI_GOOD_01":
             item["template_id"] = item["template_id"].removeprefix("GUI_")

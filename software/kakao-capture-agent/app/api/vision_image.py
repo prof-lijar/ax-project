@@ -9,8 +9,28 @@ MAX_IMAGE_BYTES = 20 * 1024**2
 MAX_SOURCE_PIXELS = 16_000_000
 
 
+def enhance_text(frame):
+    """Gently enhance luminance edges without thresholding or deleting thin strokes."""
+    import cv2
+    import numpy as np
+
+    # Apply the same brightness adjustment to each color channel. Flat bubble
+    # backgrounds stay unchanged and direction/color cues remain available.
+    luminance = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY).astype(np.float32)
+    local = cv2.GaussianBlur(luminance, (0, 0), sigmaX=3.0)
+    soft = cv2.GaussianBlur(luminance, (0, 0), sigmaX=0.8)
+    adjustment = np.clip(
+        0.15 * (luminance - local) + 0.4 * (luminance - soft), -12, 12
+    )
+    # A small cap limits halos and amplification of compression noise. Do not
+    # denoise, erode, binarize or synthesize text: punctuation is evidence too.
+    return np.clip(np.rint(frame.astype(np.float32) + adjustment[:, :, None]), 0, 255).astype(
+        np.uint8
+    )
+
+
 def vision_image_url(png):
-    """Double both dimensions once, using ordinary interpolation and lossless PNG."""
+    """Enlarge and enhance a full screenshot; keep the source PNG untouched."""
     if len(png) > MAX_IMAGE_BYTES:
         raise AgentError("Workflow image exceeds 20 MiB; make the chat window smaller")
     if len(png) < 24 or png[:8] != b"\x89PNG\r\n\x1a\n" or png[12:16] != b"IHDR":
@@ -31,9 +51,9 @@ def vision_image_url(png):
         if frame is None or frame.shape[:2] != (height, width):
             raise AgentError("Cannot decode workflow screenshot as PNG")
         enlarged = cv2.resize(frame, (width * 2, height * 2), interpolation=cv2.INTER_CUBIC)
-        prepared = encode_png(enlarged)
+        prepared = encode_png(enhance_text(enlarged))
     except cv2.error as error:
-        raise AgentError("Cannot enlarge workflow screenshot for vision") from error
+        raise AgentError("Cannot prepare workflow screenshot for vision") from error
     if len(prepared) > MAX_IMAGE_BYTES:
         raise AgentError("Enlarged workflow image exceeds 20 MiB; make the chat window smaller")
     return "data:image/png;base64," + base64.b64encode(prepared).decode("ascii")

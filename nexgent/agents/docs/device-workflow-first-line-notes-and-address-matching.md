@@ -2,7 +2,20 @@
 
 Date: 2026-11-19
 
-## Final requested behavior
+## Location changes after an AS problem (2026-11-25)
+
+For a request ending in `/위치변경`, the dispatcher selects `기기위치조정`.
+Once the roster identity and fresh connected signal are verified, an AS lookup
+failure, failed update or uncertain write still leads to the member-note step.
+The first line uses the current Korea date and `[현지관리자 방문] 기기위치조정`.
+The workflow reads the saved notes back and retains the independent AS outcome.
+An AS error leaves the overall status failed even when the member note is verified.
+A confirmed absent AS row allows normal completion. Name-only requests still
+require an address to resolve the roster. The API and workbench accept the two
+outcomes together. Rebuild the Agent Server and load the updated backend and
+workbench to activate. Tests use synthetic member records.
+
+## Prior behavior
 
 The clarified target is **일반 사항**, not 설치 정보. The workflow prepends the new dated entry on the first line and preserves the entire existing text after a newline. An identical existing standalone line is not duplicated. Empty notes, Unicode text, CRLF, full-field length, pre-write conflicts and full-field readback retain their verification rules. Member writes still require both name and address. The standalone general-note Test case retains its explicit replacement behavior.
 

@@ -18,6 +18,10 @@ class ResponseFormatUnsupported(AgentError):
     """The server explicitly rejected the optional structured-output parameter."""
 
 
+class LLMConnectionError(AgentError):
+    """A transport failure or timeout; callers decide whether retrying is safe."""
+
+
 class InvalidCompletion(AgentError):
     def __init__(self, category):
         super().__init__("LLM response is malformed or incomplete; nothing sent")
@@ -257,7 +261,7 @@ class WorkflowLLM:
                 check_cancel(cancel)
                 return task.result()
         except (httpx.RequestError, TimeoutError):
-            raise AgentError(
+            raise LLMConnectionError(
                 "LLM connection failed or timed out; nothing sent, no automatic retry"
             ) from None
         finally:

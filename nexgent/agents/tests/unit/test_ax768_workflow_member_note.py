@@ -4,6 +4,7 @@ import importlib
 from datetime import date
 
 import pytest
+
 from workflows.ax768 import workflow_member_note as member
 from workflows.ax768.member_note import parse_member_note
 
@@ -121,8 +122,8 @@ async def test_member_failure_preserves_as_evidence(monkeypatch, status, expecte
     [
         ("signal", {"status": "disconnected", "connected": False}),
         ("signal", {"fresh": False}),
-        ("as_update", {"status": "unknown", "verified": False}),
-        ("as_update", {"status": "failed", "verified": False}),
+        ("as_update", {"status": "unknown", "verified": False, "row": 99}),
+        ("as_update", {"status": "failed", "verified": True}),
         ("as_update", {"row": 99}),
         ("as_lookup", {"status": "failed"}),
         ("roster", {"status": "not_found"}),

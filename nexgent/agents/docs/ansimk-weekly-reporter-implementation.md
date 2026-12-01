@@ -1,5 +1,40 @@
 # Ansimk weekly reporter implementation
 
+## Weekly sleep patterns (2026-11-23)
+
+The private source service reads one bounded page of wards and two consecutive
+weeks of `ansimk.analysis_wardsleepnight` by `night_date`. For each week,
+duration is elapsed minutes between paired timestamps and awakenings are the
+mean of recorded nightly counts. Each average has its own denominator. Zero
+awakenings is an observation. The nightly source's Korean local clock and
+learned `usual_sleep` / `usual_wake` baselines define clock deviations, using
+the shortest distance across midnight. Weekly mean clock times are anchored to
+the night date before comparing weeks.
+
+New reports use `weekly-report-v6` and store `sleep_pattern` beside
+`living_activity`. Its two metric cards contain current and previous numeric
+averages and Korean display values. Missing values use JSON null and display
+`-`. Historical v5 reports still deserialize. The same sleep finding supplies
+the section tag, template, guardian guidance and qualitative summary input.
+
+Select RISK before CAUTION before GOOD. Ties use sheet order (bedtime, wake
+time, duration, awakenings). Equivalent duplicate GOOD entries use the first
+template ID. Bedtime deviations above 120 minutes on at least three nights
+trigger RISK. For either clock, any night above 60 through 120 minutes or a
+weekly mean shift of at least 90 minutes qualifies for CAUTION. Stable clocks
+require a measured maximum deviation of at most 60 minutes. A duration decrease
+above 10% through 20% is CAUTION and an absolute change through 10% is GOOD.
+An increase of at least two awakenings or at least 30% is CAUTION. Otherwise,
+a difference through one awakening is GOOD. Percentage comparisons require
+a positive baseline. Unlisted changes do not generate additional grades.
+When no rule matches, show the available values and an ungraded section.
+
+Sleep CAUTION and RISK produce `GUI_SLEEP_01` and `GUI_SLEEP_02` respectively,
+after any device guidance and before activity and environment within the
+three-card limit. Summary prompt v29 receives the qualitative finding only.
+Both model validation and fallback include the selected observation. With
+no verified sleep finding, the summary omits sleep.
+
 ## October 26 saved-count correction tool (2026-11-02)
 
 `playground/fix-oct26-previous-counts/run.sh` previews or applies a fixed-week

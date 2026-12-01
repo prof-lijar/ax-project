@@ -1,5 +1,383 @@
 # AX Agents Architecture
 
+## AX768 installation roster response size (2026-11-30)
+
+New-installation empty-row discovery reads full roster rows to protect populated
+cells and formulas. When a bounded row block exceeds the Google Sheets 128 KB
+response limit, it bisects that read until the complete range has been checked.
+A single oversized row or unrelated Sheets error still blocks before writes.
+No schema or process boundary changes. See
+[roster response policy](ax768-new-installation.md#roster-response-size-2026-11-30).
+
+## AX768 installation serial padding (2026-11-30)
+
+New-installation master lookup searches both eight-digit and zero-stripped S/N
+forms, then compares numeric values padded to eight digits. Results are deduplicated
+by device ID; conflicting records or multiple normalized matches block registration.
+Installed-device readbacks and signal checks use the same padding equivalence,
+while retaining assignment, device ID, IMEI and signal freshness checks where
+applicable. No stored serials, API schemas or process boundaries change. See
+[policy and validation](ax768-new-installation.md#master-and-signal-serial-padding-2026-11-30).
+
+## AX768 Google Sheets read timeout (2026-11-30)
+
+The shared Sheets transport extends finite GET read limits below 60 seconds to
+60 seconds while preserving other timeout phases, explicit overrides and longer
+limits. Mutation requests and outer workflow deadlines are unchanged; no retries
+are added. No schema or process boundary changes. See
+[read-timeout policy, validation and activation](ax768-google-sheets-read-timeout.md).
+
+## AX768 installation formula-backed roster devices (2026-11-30)
+
+New installation preserves roster S/N and IMEI formulas instead of comparing
+their source text with consent values. Preflight checks their calculated values;
+blank lookup results are allowed while an inventory assignment is pending.
+Roster writes verify stored fields and unchanged formulas. Inventory completion
+also verifies the dependent roster calculations, with bounded read-only polling,
+before master registration or SMS release. Existing ordered receipts represent
+partial failure without claiming formula completion. No API, schema or process
+change is required. See [formula policy and tests](ax768-new-installation.md#formula-backed-roster-devices-2026-11-30).
+
+## AX768 map-derived installation region and address (2026-11-30)
+
+Road-address consent parsing now permits an omitted municipality. Before any
+regional inventory/roster planning or guardian-guide rendering, the browser
+types the supplied base address into Kakao Map's search box and submits it.
+One compatible returned address supplies the municipality and canonical road
+spelling; explicit area, building-number and numbered-road conflicts and ambiguous
+results remain blocked. A no-results page yields an address-search failure rather
+than an input-region failure. Regional roster formatting and separate master
+unit details follow Update log rule 16. Correction evidence uses the existing
+result field. No API, graph version, credential or process change is introduced.
+See [map result policy and validation](ax768-new-installation.md#map-derived-region-and-address-2026-11-30).
+
+## AX768 new-installation short serial input (2026-11-30)
+
+Consent parsing accepts one to eight numeric digits and left-pads them with
+zeros to eight digits before lookup (updated 2026-11-30). Four-digit inputs
+are complete numbers with omitted leading zeros, not suffix searches. The
+regional inventory planner resolves one exact matching row and returns its complete
+serial from the pinned identity snapshot. The graph uses that serial for every
+subsequent roster, master and signal operation. Missing, ambiguous or incomplete
+inventory identities block registration before writes and SMS. Existing phone
+parsing accepts digits-only subscriber and guardian numbers; records retain
+hyphen formatting and SMS recipients remain digits-only. No API version or
+process change is required. See [input rules and activation](ax768-new-installation.md).
+
+## AX768 installation address lookup before insertion (2026-11-30)
+
+New installation verifies road addresses in the Kakao Maps website before
+planning roster, inventory or master writes. The workflow uses the existing
+Chromium runtime, bounded read-only address search and deterministic region,
+locality, road-name and building-number checks. 영덕/울진 roster addresses omit
+the province and county; 광명 retains its full address and adds the legal dong
+from the paired Kakao parcel result. Consent unit details remain separate in
+master records and are appended in roster cells. Equivalent existing roster
+addresses are enriched with snapshot/readback verification. No public schema,
+graph version, process or credential change is introduced. See
+[item 16, verification and activation](ax768-new-installation.md#address-search-before-insertion-item-16-2026-11-30).
+
+## AX768 collection formula identity readback (2026-11-30)
+
+Collection pins roster device formulas as well as their displayed identities.
+After a roster write, only formula-backed S/N and IMEI results receive bounded
+read-only retries; serial padding is normalized and populated master-fallback
+results must match the resolved device. Formula text and all other identity
+cells remain strict. Failures identify cell addresses and preserve uncertain-write
+receipts. No writes are retried and no schema or process boundary changes.
+See [verification policy, tests and activation](ax768-device-collection.md#formula-identity-readback-2026-11-30).
+
+## AX768 replacement roster guardian precedence (2026-11-30)
+
+Replacement uses roster guardian details for the new inventory row. It prefers
+a phone-matched roster entry, falling back to the first nonempty roster slot
+when the old inventory contact is stale; duplicate matches use roster order.
+Empty roster guardians leave the new contact blank. Pre-write guardian snapshots
+remain enforced. No API/schema/process changes. See
+[selection policy, tests and activation](ax768-device-replacement.md#roster-guardian-precedence-2026-11-30).
+
+## AX768 collection roster completion (2026-11-30)
+
+Collection now writes the missing regional recovery-status and receipt-date
+columns and applies H17’s installation-count branches. A pinned numeric count
+read and pre-write branch recheck guard the roster plan. Optional `received_date`
+flows from desktop capture through both API routes to the graph, defaulting to
+Korea today for legacy callers. Inventory, AS and master rules are unchanged.
+See [column policy, verification and activation](ax768-device-collection.md#missing-roster-columns-and-receipt-dates-2026-11-30).
+
+## AX768 replacement inventory-name tolerance (2026-11-30)
+
+A uniquely selected old inventory device with the roster's matching S/N and
+IMEI may have a different subscriber name. Missing/conflicting IMEI retains
+the name gate; original inventory values remain in concurrency checks. Master
+identity, signal and replacement verification are unchanged. No schema, version
+or process changes. See [policy, validation and activation](ax768-device-replacement.md#inventory-subscriber-name-differences-2026-11-30).
+
+## AX768 collection master serial fallback (2026-11-30)
+
+After resolving one roster identity, collection can obtain a blank roster S/N
+from the uniquely matched master subscriber's installed device. The graph owns
+the lazy master lookup; the sheet resolver accepts a workflow-supplied callback.
+The master identity/device/guardian snapshot is rechecked before business writes.
+Available master IMEI strengthens inventory checks without filling roster cells.
+Nonblank roster serials retain their existing validation. No graph-version or
+process change. See [policy, tests and activation](ax768-device-collection.md#master-serial-fallback-2026-11-30).
+
+## AX768 multiple collection guardians (2026-11-30)
+
+Collection snapshots and validates every registered guardian, unlinks the target
+subscriber from each, preserves accounts linked to other subscribers and deletes
+only accounts with verified empty ward lists. Rechecks cover the exact remaining
+guardian set. Bounded receipt summaries preserve completed counts and the last
+verified ID after a partial failure. No process or graph-version change is
+introduced. See [policy, verification and activation](ax768-device-collection.md#multiple-guardian-collection-2026-11-30).
+
+## AX768 replacement installer source (2026-11-30)
+
+Replacement no longer requires the Kakao sender in the API or graph input.
+Legacy sender metadata is ignored. The old inventory row's E installer supplies
+the old row's holder and the new row's installer, with blank-value validation and
+pre-write identity checks. Existing signal and completion gates remain. No new
+process or graph version is introduced. See
+[policy, regression checks and activation](ax768-device-replacement.md#existing-installer-instead-of-kakao-sender-2026-11-30).
+
+## AX768 stable address review routing (2026-11-27)
+
+Shared address comparison treats differing normalized road names as ordinary
+nonmatches, reserving spelling changes for the existing name-grounded LLM typo
+review. Generic model uncertainty can no longer stop that path or let an
+unrelated road block an ordinary exact match. Canonical stored-address handoff,
+numeric/unit/area checks, candidate uniqueness and write readbacks remain.
+No process, model, schema or persistence changes. See
+[loss address behavior and verification](ax768-llm-address-typo-correction.md#stable-routing-for-loss-address-checks-2026-11-27).
+
+## AX768 collection with a shared guardian (2026-11-27)
+
+Collection accepts a guardian linked to the target and other subscribers. It
+unlinks only the target, verifies that the other links remain and retains the
+guardian account when subscribers are still linked. Deletion requires an empty
+post-unlink list. The member receipt distinguishes account retention from deletion;
+device uninstall and subscriber name/note verification continue. Missing target
+links and invalid or unverified relationship data still stop processing.
+No graph schema or deployment boundary changes. See
+[policy, regression coverage and activation](ax768-device-collection.md#shared-guardian-handling-2026-11-27).
+
+## AX768 shared LLM subscriber identity review (2026-11-27)
+
+Master subscriber name variants now use a shared, bounded structured LLM review
+after independent address checks. Collection's status-suffix whitelist is removed;
+loss, replacement, information update, new-installation existing-member lookup
+and address-qualified notes use the same review boundary. Actual candidate IDs,
+unique selection, identity rechecks and operational gates remain authoritative.
+The backend validates optional `identity_review` evidence. No new process or
+graph version is introduced. See [behavior, tests and activation](ax768-subscriber-identity-review.md).
+
+## AX768 shared workflow address-typo review (2026-11-27)
+
+The existing grounded LLM reviewer now serves all subscriber-address command
+workflows, plus standalone named searches, signal checks and member notes.
+Operational regional lookup completes ordinary matching before considering
+same-name typo candidates, rechecks corrected identities and passes canonical
+stored addresses downstream. New installation preserves consent region/detail
+while adopting a uniquely verified existing roster street. No candidate means
+no invented correction; explicit address edits retain their destination.
+The backend preserves validated `address_correction` evidence in workflow results.
+Numeric, unit, ambiguity and write-verification gates remain. Fault confirmation
+is serial-based. No new process, credentials, desktop release or graph version.
+See [scope, validation and activation](ax768-llm-address-typo-correction.md#all-subscriber-address-workflows-2026-11-27).
+
+## AX768 Kakao loss receipt-date default (2026-11-27)
+
+The backend's Kakao device-loss route defaults absent, null or empty receipt
+dates to today in Asia/Seoul, matching the regular loss endpoint. It sends one
+explicit resolved date to the existing graph. Historical dates are preserved;
+invalid/future dates and existing loss-date conflicts remain blocked. Fault
+confirmation is unchanged. No graph schema or process changes.
+See [receipt-date behavior](ax768-device-loss.md#default-receipt-date-2026-11-27).
+
+## AX768 collection serial padding (2026-11-27)
+
+Collection master preflight and the pre-uninstall recheck compare numeric S/Ns
+using the existing one-to-eight-digit, zero-padded representation. `2208` and
+`00002208` identify the same serial; nonzero prefixes remain significant.
+Device IDs, unique subscriber selection and roster/inventory IMEI gates remain
+mandatory. No schema or deployment boundary changes.
+See [serial comparison](ax768-device-collection.md#master-serial-padding-2026-11-27).
+
+## AX768 collection master contents (2026-11-27)
+
+Collection recognizes known pending-status suffixes during master lookup, but
+writes the resolved roster name plus `_회수완료` as the final name. It prepends
+`YY.MM.DD [현지관리자 방문] 기기회수/사유/S/N` to general notes, preserving history.
+Original master identity is rechecked before writes and final contents read back.
+See [master contents](ax768-device-collection.md#master-contents-2026-11-27).
+
+## AX768 collection without a guardian (2026-11-27)
+
+Collection treats an explicit empty master `guardians` list as no guardian work.
+It skips guardian searches, unlinking and deletion while still uninstalling the
+matched device and verifying the final subscriber name and notes. Missing or
+malformed guardian data and multiple guardians retain their validation gates.
+The empty list is rechecked around master writes. No schema or process changes.
+See [collection master handling](ax768-device-collection.md#empty-guardian-handling-2026-11-27).
+
+## AX768 collection inventory correction (2026-11-27)
+
+The collection inventory planner follows worksheet H18: preserve E's installer
+in the regional holder field, clear E–K in all three regions, and record the L
+note and processing date. The legacy `faulty` input no longer requires or writes
+a fault column. Live-verified regional holder/date mappings and pre-write
+identity/formula checks remain; E joins the identity checks. No graph schema,
+process or shared persistence boundary changes.
+See [inventory policy and validation](ax768-device-collection.md#inventory-correction-2026-11-27).
+
+## AX768 LLM road-name correction (2026-11-26)
+
+The device graph opts into a bounded, tool-free LLM review of exact-name roster
+addresses after ordinary matching fails. Shared integration code filters incompatible
+numbers, units and explicit areas; the model assesses likely road-name typos and returns
+brief evidence. The graph owns cross-region ambiguity, row readback, canonical-address
+handoff and correction notices before any dependent operation. Other workflows keep
+existing matching rules. No new process, credentials or model selection is introduced.
+See [behavior, validation and activation](ax768-llm-address-typo-correction.md).
+
+## AX768 desktop response boundary (2026-11-26)
+
+The product backend's unified dispatcher formats every accepted workflow result
+after its handler validates receipts. The shared version-1 envelope supplies
+execution identity, consistent success flags, structured issues, bounded equal
+reply strings and SMS instructions. Workflow outages and rejected receipts
+become parseable failed/blocked results without execution retries; authentication
+and invalid-request HTTP errors remain separate. Existing workflow evidence is
+preserved. New-installation presentation items move to `reply_items`, with
+`kakao-reply` reserved for text. No graph or persistence boundary changes.
+See [contract, desktop parity tests and activation](ax768-desktop-response-contract.md).
+
+## AX768 address comparison (2026-11-26)
+
+AX768 uses the configured chat model to compare differently recorded Korean
+addresses in regional rosters, AS sheets, member records and installation and
+postcode lookups. The shared async reviewer in `ax_integrations` receives only
+the reference address, candidate address strings and optional region. Each
+workflow owns its identity, ambiguity, write and readback checks.
+[Address decisions and rollout](ax768-unified-kakaotalk-api.md#address-decisions)
+
+## AX768 shared 울진 roster (2026-11-25)
+
+Regional lookup and sheet workflows use the production 울진군 가입자 명부.
+Case 2.2 and the regional workflows share one workbook and tab definition.
+The workbench opens the same 실시간 가입자 명부 tab (gid 177570717). Subscriber records begin at row 6.
+[Regional roster targets](ax768-information-update-workflow.md#regional-roster-and-as-targets)
+
+## AX768 Kakao worksheet dispatch (2026-11-25)
+
+The unified route handles all nine worksheet cases. Location adjustment and
+power connection share one graph. The desktop supplies one incoming bubble, its visible sender where
+required, and the receipt date for loss and fault. The backend checks the
+graph schema, forwards the request once and renders the verified outcome.
+Replacement parsing identifies the action, name, numbered address and serial by
+content. The graph resolves the replacement serial in regional inventory and
+uses the resulting IMEI to identify the signal response from dev-check.
+The desktop and API forward the original message to the graph.
+Guardian guide delivery uses the desktop notification journal.
+[Request and reply contract](ax768-unified-kakaotalk-api.md#kakao-worksheet-commands-2026-11-25)
+
+## AX768 installation signal and Kakao reply (2026-11-25)
+
+Version 4 checks the inventory IMEI and consent serial before the first write.
+Three retries share ten seconds after the initial failure. Only a confirmed
+signal allows registration. A disconnection holds all four worksheet items. VoyagerI owns
+the Kakao layout and adds the fourth item after observing its SMS send result.
+[Signal, reply contract and rollout](ax768-new-installation.md#kakao-reply-and-sms-instructions-2026-11-25)
+
+## AX768 device loss (2026-11-25)
+
+The unified dispatcher routes 기기분실 to the versioned `ax768_device_loss` graph.
+It resolves one regional roster row, checks the active inventory serial, and
+verifies the regional sheet updates and master name and note before releasing
+Kakao reply No. 7. The workbench can supply a historical receipt date.
+Loss and installation graphs route blocked or failed results to a tool-free
+model node. It uses stage receipts to explain the issue and suggest a specific
+record check. The API returns that analysis and verified progress in the Kakao
+reply. Model failure falls back to the recorded reason.
+[Request, regional columns and recovery](ax768-device-loss.md)
+
+## AX768 new subscriber installation (2026-11-24)
+
+The unified API routes a message headed `신규설치` or an explicit workbench
+selection to `ax768_new_installation`. It extracts the embedded `관리자` line
+and stamps the Korea-local receipt date before dispatch. Version 2 verifies the roster, inventory and master records.
+Device availability comes from the address-selected regional inventory row.
+All three regional rosters record consent gender as `남` or `여` in column F,
+with an `F3` header check and the existing conflict and write verification gates.
+A returned serial may remain on a former subscriber's roster row.
+New subscriber creation uses the configured master admin login and the reviewed
+consent address. For a lot address, the graph opens the master subscriber form in headless Chromium with
+the existing master credentials. It uses the form’s address picker to verify one exact parcel with a five-digit postal code before planning any
+business writes. It uses a unique road address when available and otherwise
+registers the submitted lot address. Reviewed road addresses retain their
+optional lookup for new subscribers.
+The master stage installs the consent device at `집` and verifies the saved
+assignment before registering guardian links and releasing the SMS instructions.
+The master device lookup and readback use the full consent S/N. The regional
+inventory supplies the IMEI for the roster.
+The backend selects a new-installation-specific `kakao-reply` draft from the
+verified registration result. The unified API returns `sms.should_send`, the guardian mobile numbers and the
+prepared installation guide. The frontend owns message delivery. A failed or
+blocked registration returns an empty recipient list.
+[Workflow, dependencies and recovery](ax768-new-installation.md)
+
+## AX768 fault confirmation (2026-11-23)
+
+The authenticated workbench submits the report, Kakao sender and message date
+to the versioned `ax768_fault_confirmation` graph. It resolves one inventory
+serial across three regional tabs and writes one verified row to the fault
+register. [Register fields, receipt and recovery](ax768-fault-confirmation.md)
+
+## AX768 installation confirmation (2026-11-23)
+
+The authenticated workbench dispatches a versioned read-only lookup across
+the three scenario subscriber rosters. The graph rechecks the unique row and
+returns its source identifiers to the API, which constructs the workbench's
+row link. [Workflow and result states](ax768-installation-confirmation.md)
+
+## AX768 device replacement (2026-11-23)
+
+The [기기교체 workflow](ax768-device-replacement.md) runs from the authenticated
+workbench. Its versioned graph resolves a regional roster identity, transfers
+two inventory rows atomically, closes matching replacement AS cases and swaps
+the installed master device while preserving the subscriber and guardian links.
+The API and browser validate the two-row inventory receipt and the 광명 roster
+skip before reporting completion.
+
+## AX768 collection command resolution (2026-11-26)
+
+The unified Kakao route and collection graph recognize the manual's reason and
+identity fields in any slash position. The graph resolves a unique roster record
+before preparing any changes. S/N-only requests first resolve one installed
+inventory device, then confirm its owner, serial and IMEI against the roster.
+The API checks graph capability `collection_command_version=2` and validates
+the query and roster row in successful address-only or S/N-only receipts.
+[Collection command formats](ax768-device-collection.md)
+
+## AX768 device collection (2026-11-23)
+
+The [기기회수 workflow](ax768-device-collection.md) adds an explicit collection
+request to the authenticated workbench dispatcher. Its versioned graph verifies
+the regional scenario roster, device inventory, collection AS cases and master
+records before applying service termination. Each book has a verified receipt.
+Master operations uninstall the matched device, unlink and delete the uniquely
+matched guardian and record the closed subscriber name and visit note.
+
+## Weekly reporter sleep source and output (2026-11-23)
+
+The weekly source API aggregates both reporting weeks from ward-night rows in
+`ansimk.analysis_wardsleepnight`. Each ward snapshot carries weekly sleep metrics.
+The workflow selects a qualitative finding and guardian action in Python.
+It renders `report_data.sleep_pattern` in template v6 and uses the same finding
+for the model-authored summary and deterministic fallback. This supersedes
+earlier exclusions of sleep. See the [sleep rules and contract](ansimk-weekly-reporter-implementation.md#weekly-sleep-patterns-2026-11-23).
+
 ## Structured capture decisions and registered names (2026-11-20)
 
 VoyagerI now asks its configured model to interpret incoming device-action intent,
@@ -22,6 +400,24 @@ Run Agent (auto) forwards complete captured source messages and sends API text
 unchanged, using its durable per-capture attempt journal and destination-scoped
 queue. No Bizgo dependency, extra process or model authority is added to auto mode.
 See [contract and activation](ax768-unified-kakaotalk-api.md).
+
+## Location-change notes after AS failures (2026-11-25)
+
+After the device graph verifies a connected signal and roster identity, an
+explicit location adjustment can write and verify the master note even if the
+AS lookup or update failed. An uncertain AS write retains its original receipt.
+The API and workbench expose both outcomes and keep the run failed for AS errors.
+[Location-change note and date policy](device-workflow-first-line-notes-and-address-matching.md)
+
+## AX768 subscriber road-address matching (2026-11-25)
+
+Address-based workflows compare messages, roster records, AS cases and master
+records using the shared road-address matcher in `ax_integrations`. It handles
+numbered road spacing, optional administrative prefixes and parenthesized
+building names while preserving the building subnumber and unit. The API and
+workbench validate member receipts using the same rules. Address normalization
+is confined to lookup. Writers retain the stored values for their identity and
+readback checks. [Unified Kakao API](ax768-unified-kakaotalk-api.md)
 
 ## Device general notes: newest first and region prefixes (2026-11-19)
 

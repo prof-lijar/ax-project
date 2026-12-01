@@ -207,7 +207,7 @@ not-found response without a write. Longer strings such as `김순옥 (보호자
 The user's requested target is configured in the local unified .env:
 
 ```dotenv
-AX768_SPREADSHEET=https://docs.google.com/spreadsheets/d/1n8XFAPB66eCUxVqUobzcNDJuK6-b_rhtwjBuhqcPjV0/edit
+AX768_SPREADSHEET=https://docs.google.com/spreadsheets/d/1Y0Mbd109lbaQfefjZIn3EOJlg5PG4cFlGsN_T-DXw8Y/edit
 AX768_NAME_SEARCH_SHEET_ID=2142794645
 ```
 
@@ -259,11 +259,10 @@ From the `agents/` directory:
 uv run python -m apps.ax768.run --case 2.2 "후포로 158"
 ```
 
-This case has its own target in the local .env and uses the existing credentials:
+This case uses the shared Uljin roster and the existing credentials. The local
+.env configures the address column span.
 
 ```dotenv
-AX768_CASE_2_2_SPREADSHEET=https://docs.google.com/spreadsheets/d/1Md868AWFklkeLfvgkbc8AAHmxiPmxf5EkFxp-dZJ7uU/edit
-AX768_CASE_2_2_SHEET_ID=177570717
 AX768_CASE_2_2_ADDRESS_COLUMNS=G:H
 ```
 
@@ -321,7 +320,7 @@ not count earlier matching rows. A missing match causes no write.
 The configured AS Sheet is:
 
 ```dotenv
-AX768_CASE_2_3_SPREADSHEET=https://docs.google.com/spreadsheets/d/1n8XFAPB66eCUxVqUobzcNDJuK6-b_rhtwjBuhqcPjV0/edit
+AX768_CASE_2_3_SPREADSHEET=https://docs.google.com/spreadsheets/d/1Y0Mbd109lbaQfefjZIn3EOJlg5PG4cFlGsN_T-DXw8Y/edit
 AX768_CASE_2_3_SHEET_ID=2142794645
 AX768_CASE_2_3_NAME_COLUMN=I
 AX768_CASE_2_3_ADDRESS_COLUMN=H
@@ -369,7 +368,7 @@ fragment matcher (ignores whitespace, rejects numeric continuations).
 | Order | Sheet alias | City | Tab ID | Name / address | First data row |
 | --- | --- | --- | --- | --- | --- |
 | 1 | uljin-users | 울진군 | 177570717 | C / H | 6 |
-| 2 | gwangmyeon-users | 광명시 | 1895743441 | D / G | 5 |
+| 2 | gwangmyeon-users | 광명시 | 376256673 | D / G | 4 |
 | 3 | yeongdeok-users | 영덕군 | 2024273886 | C / H | 6 |
 
 The approved file IDs and layout are held in [city_search.py](city_search.py).

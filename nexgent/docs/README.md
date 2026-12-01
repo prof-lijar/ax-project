@@ -1,5 +1,11 @@
 # AX Project Documentation
 
+- [AX768 desktop response contract](../agents/docs/ax768-desktop-response-contract.md): shared response formatting, structured failures, production desktop parser checks and backend activation.
+
+- [Kakao worksheet commands, 2026-11-25](../agents/docs/ax768-unified-kakaotalk-api.md#kakao-worksheet-commands-2026-11-25) covers the six additional workflows, sender and date requirements, verified replies and guardian messaging.
+
+- [AX768 device loss](../agents/docs/ax768-device-loss.md) covers regional records, Kakao reply No. 7 and verified recovery.
+
 - [AX768 agent-interpreted structured requests](../agents/docs/ax768-structured-capture-requests.md): semantic action decisions, full registered names, grounded API fields, tests and activation.
 
 - [VoyagerI incoming action keyword filter](08-implementation/voyageri-incoming-action-keywords.md): incoming-only 위치조정/전원연결 dispatch, explicit actions, server reply templates, saved queue filtering, explicit device workflow routing, tests and rollout.
@@ -29,6 +35,12 @@ AX Project is a Linux desktop application built with Tauri. Its first stage is a
 This documentation set defines the product architecture before implementation begins.
 
 ## Document Map
+
+- [Development database startup](08-implementation/development-database-startup.md): ordered RAG PostgreSQL and Nexgent development startup, validation, and runtime checks.
+
+- [AX768 LLM address typo correction](../agents/docs/ax768-llm-address-typo-correction.md): model-reviewed roster corrections, downstream identity checks and Agent Server activation.
+
+- [Kakao Current API Response Delivery](08-implementation/kakao-current-api-response-delivery.md) covers fresh responses, resumed jobs, SMS additions, saved-image behavior and validation.
 
 - [Weekly Report Activity Description Deduplication](08-implementation/weekly-report-activity-description-deduplication.md): shared activity-card guidance shown once across JSON and Markdown, with regression validation.
 

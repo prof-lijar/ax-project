@@ -7,6 +7,24 @@ import pytest
 
 from workflows.ax768 import city_search
 from workflows.ax768.cases import case_action
+from workflows.ax768.collection_sheets import REGIONS
+from workflows.ax768.information_sheets import LAYOUTS
+
+
+def test_lookup_and_registration_use_the_same_roster_tabs():
+    for target, region in zip(
+        city_search.USER_SHEETS, ("울진", "광명", "영덕"), strict=True
+    ):
+        cfg = REGIONS[region]
+        assert (target.spreadsheet_id, target.sheet_id, target.start_row) == (
+            cfg.book,
+            cfg.roster_gid,
+            cfg.start,
+        )
+        assert (target.name_column, target.address_column) == (cfg.name, cfg.address)
+    headers = LAYOUTS["광명"].headers
+    assert headers["G3"] == "도로명주소" and headers["H3"] == "휴대전화"
+    assert all(cell.endswith("3") for cell in headers)
 
 
 @pytest.mark.parametrize(

@@ -2,7 +2,8 @@
 
 ## Authoritative sources
 
-- `ansimk.analysis_devicedailysummary`: environment, activity, and sleep rows.
+- `ansimk.analysis_devicedailysummary`: environment, activity, and legacy sleep compatibility fields.
+- `ansimk.analysis_wardsleepnight`: report sleep observations for both weeks.
 - `ansimk.analysis_wardevaluation`: risk events and scores.
 - `ansimk.dispatch_dispatchrequest`: dispatch events and current resolution state.
 - `ansimk.resources_ward`: ward identity.
@@ -65,7 +66,7 @@ not an authoritative input.
 - Recompute other metrics for both weeks from raw records; saved activity
   comparison totals are the exception.
 
-Sleep and dispatch compatibility fields may remain inside the private source
+Legacy device-summary sleep and dispatch compatibility fields may remain inside the private source
 contract during migration, but they are not reporting inputs. They must not
 enter the LLM fact package, narrative, rendered Markdown, observations, or
 guardian suggestions.
@@ -399,12 +400,12 @@ retain `summary` because they are not part of the rendered template contract.
 
 ## Approved weekly-summary interpretation
 
-Prompt version `weekly-korean-free-summary-v28` extends the earlier
+Prompt version `weekly-korean-free-summary-v29` extends the earlier
 Python-owned summary formula and semantic outline. The LLM receives subscriber
 identity as a summary-opening field plus the deterministic report-facing result
 for `생활 활동`, `생활 패턴`, `실내 환경`, `기기 상태`, and
 approved guardian actions. It does not receive raw rows, totals, ratios,
-thresholds, dates, measurements, sleep or dispatch values, `summary_outline`,
+thresholds, dates, measurements, raw nightly sleep or dispatch values, `summary_outline`,
 raw risk-management data, `기본 정보`, overall score-band results, or a
 prewritten activity-combination block.
 
@@ -452,10 +453,12 @@ bounded corrective retry.
 
 A usable supplied subscriber name is mandatory in the opening and replaces
 generic subscriber honorifics in later direct references. For deterministic
-complete lifestyle-information reception absence (`기기 상태: 자료 없음`), the
+complete lifestyle-information reception absence (`기기 상태: 자료 없음`) with no independent sleep finding, the
 model receives only the subscriber plus neutral reception-absence and
 power-check copy. Validation requires the approved two-sentence summary and
 rejects overall lifestyle, activity, environment, or record interpretation.
+When the nightly source independently supplies a verified sleep finding, the
+summary also includes that observation before the closing power check.
 
 For compatibility with the versioned `WeeklyNarrative` contract, Python splits
 the validated first sentence into `headline` and the remaining sentences into

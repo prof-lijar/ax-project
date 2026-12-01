@@ -44,18 +44,19 @@ def test_worksheet_payloads(message, workflow):
     expected = {"source": "kakao", "workflow_id": workflow, "message": message}
     if workflow in {"device_replacement", "device_collection", "fault_confirmation"}:
         expected["manager"] = "관리인"
-    if workflow in {"fault_confirmation", "device_loss"}:
+    if workflow in {"fault_confirmation", "device_loss", "device_collection"}:
         expected["received_date"] = DATE
     assert client.request_payload(kakao_command(message, "관리인", DATE)) == expected
     with pytest.raises(AgentError):
         client.request_payload({**expected, "confirmed_fault": True})
 
 
-def test_capture_attributes_bubble_senders_and_freezes_request_for_replay(queue):
+@pytest.mark.parametrize("first", ["기기교체/가상인/가상길 1/00001234", "기기회수/가상인/가상길 1"])
+def test_capture_attributes_bubble_senders_and_freezes_request_for_replay(queue, first):
     jobs = ImageReplyQueue(queue)
     journal = OperationJournal(queue)
     job, _ = jobs.enqueue_pair("chat", b"a", b"b")
-    first, second = "기기교체/가상인/가상길 1/00001234", "고장확인/00001234"
+    second = "고장확인/00001234"
     incoming = parse_incoming(
         json.dumps(
             {
@@ -73,7 +74,7 @@ def test_capture_attributes_bubble_senders_and_freezes_request_for_replay(queue)
     assert processor.answer(None, incoming, job, threading.Event(), received_date=DATE)
     assert processor.answer(None, incoming, job, threading.Event(), received_date="2026-11-25") is None
     assert [call.args[0] for call in api.run.call_args_list] == [
-        kakao_command(first, "관리인"),
+        kakao_command(first, "관리인", DATE),
         kakao_command(second, "다른이", DATE),
     ]
     assert kakao_command(second) == {

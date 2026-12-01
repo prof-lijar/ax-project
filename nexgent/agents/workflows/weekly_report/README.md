@@ -14,7 +14,8 @@ SQL tool.
 
 The source service reads schema-qualified raw tables from `ansimk`:
 
-- `ansimk.analysis_devicedailysummary` for environment, activity, and sleep;
+- `ansimk.analysis_devicedailysummary` for environment, activity, and legacy sleep fields;
+- `ansimk.analysis_wardsleepnight` for sleep patterns and weekly averages;
 - `ansimk.analysis_wardevaluation` for risk events, danger days, score averages, and
   `DANGER` to `STABLE` transitions;
 - `ansimk.dispatch_dispatchrequest` for requests and unresolved requests;
@@ -39,7 +40,7 @@ in the requested IANA timezone.
 Every validated report carries two equivalent presentation outputs. The
 legacy `markdown` field is retained. The frontend-ready
 `template_data` field is a strict, versioned JSON object with stable section
-keys: `basic_info`, `weekly_summary`, `living_activity`, `indoor_environment`,
+keys: `basic_info`, `weekly_summary`, `sleep_pattern`, `living_activity`, `indoor_environment`,
 `device_status`, `risk_management`, and
 `guardian_actions`. Numeric metrics include both their raw value and approved
 Korean display value, so clients do not parse units or formatted prose.
@@ -49,8 +50,7 @@ stores frontend `template_data` in PostgreSQL.
 The rendered Markdown follows the guardian-facing `주간 생활 리포트` layout:
 basic information, a warm LLM-authored one-paragraph `한주 총평`, metric
 sections, then up to three detailed action cards with approved descriptions,
-tags, and template IDs. Sleep and dispatch
-are excluded from the entire report, including
+tags, and template IDs. Sleep metrics appear before living activity. See the [weekly sleep rules](../../docs/ansimk-weekly-reporter-implementation.md#weekly-sleep-patterns-2026-11-23). Dispatch is excluded from the entire report, including
 the LLM fact package, narrative, Markdown, observations, and suggestions. The
 activity signals share one unnumbered `생활 활동` section with the child
 headings `활동감지` and `리모컨 이용`. Their descriptions are combined above the
@@ -124,11 +124,11 @@ After calculation, Python creates report-facing weekly data containing the
 subscriber name for the summary opening, deterministic `생활 활동`,
 `생활 패턴`, `실내 환경`, and `기기 상태` results, and approved guardian
 actions. It sends no raw rows, totals,
-percentages, thresholds, dates, measurements, sleep or dispatch fields,
+percentages, thresholds, dates, measurements, raw sleep or dispatch fields,
 `summary_outline`, risk-management data, report `기본 정보`, overall
 score-band results, or prewritten activity-combination sentence.
 
-Prompt version `weekly-korean-free-summary-v28` asks the model to author the
+Prompt version `weekly-korean-free-summary-v29` asks the model to author the
 complete `한주 총평` body as one short, natural paragraph. The response is plain
 text rather than JSON. Validation rejects titles, labels, Markdown, line
 breaks, digits, `움직임`, `리모컨`, English status values, formal administrative

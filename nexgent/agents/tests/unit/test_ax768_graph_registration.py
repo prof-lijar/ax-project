@@ -14,6 +14,12 @@ ROOT = Path(__file__).resolve().parents[2]
     ("graph_id", "version_key"),
     [
         ("ax768_information_extraction", "extraction_version"),
+        ("ax768_device_loss", "loss_version"),
+        ("ax768_device_collection", "collection_version"),
+        ("ax768_device_replacement", "replacement_version"),
+        ("ax768_new_installation", "installation_version"),
+        ("ax768_fault_confirmation", "fault_version"),
+        ("ax768_installation_confirmation", "confirmation_version"),
         ("ax768_information_update", "information_version"),
     ],
 )
@@ -28,9 +34,8 @@ def test_information_graph_file_registration(graph_id, version_key, monkeypatch)
     spec.loader.exec_module(module)
     graph = getattr(module, variable)
     schema = graph.get_input_jsonschema()
-    assert schema["properties"][version_key]["const"] == (
-        "2" if graph_id == "ax768_information_update" else "1"
-    )
+    versions = {"ax768_information_update": "2", "ax768_new_installation": "4"}
+    assert schema["properties"][version_key]["const"] == versions.get(graph_id, "1")
     assert graph.get_output_jsonschema()["properties"]["status"]
 
 

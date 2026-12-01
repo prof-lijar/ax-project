@@ -5,6 +5,7 @@ import os
 from typing import Literal, TypedDict
 
 import httpx
+from ax_integrations.address_review import AddressReviewError
 from ax_integrations.ansimk import AnsimkClient, AnsimkError, normalize_ping
 from ax_integrations.google_sheets import (
     GoogleSheetsClient,
@@ -120,6 +121,8 @@ async def roster_node(state):
     parsed = state["parsed"]
     attempts, candidates = [], []
     truncated = False
+    reviewed = None
+    correction = None
     current = None
     try:
         provider, key = auth_settings()
@@ -136,6 +139,8 @@ async def roster_node(state):
                     name_column=target.name_column,
                     address_column=target.address_column,
                     start_row=target.start_row,
+                    region=target.city.removesuffix("시").removesuffix("군"),
+                    allow_address_correction=parsed["mode"] != "name_only",
                     suggest_names=parsed["mode"] != "name_only"
                     and not bool(state.get("confirmed_name")),
                 )
@@ -147,15 +152,20 @@ async def roster_node(state):
                     }
                 )
                 if result["status"] == "found":
-                    return {
-                        "roster": receipt(
-                            result,
-                            spreadsheet=target.spreadsheet_id,
-                            alias=target.alias,
-                            city=target.city,
-                        ),
-                        "attempts": attempts,
-                    }
+                    hit = receipt(
+                        result,
+                        spreadsheet=target.spreadsheet_id,
+                        alias=target.alias,
+                        city=target.city,
+                    )
+                    if reviewed is not None:
+                        raise AddressReviewError(
+                            "여러 지역 명부에 일치하는 주소가 있습니다. 가입자의 지역과 상세 주소를 확인해 주세요."
+                        )
+                    if not result.get("address_reviewed"):
+                        return {"roster": hit, "attempts": attempts}
+                    reviewed = hit
+                    correction = result.get("address_correction")
                 for candidate in result["candidates"]:
                     if len(candidates) < 10:
                         candidates.append(
@@ -169,6 +179,29 @@ async def roster_node(state):
                     else:
                         truncated = True
                 truncated = truncated or result.get("candidates_truncated", False)
+            if reviewed is not None:
+                if correction:
+                    return {
+                        "roster": reviewed,
+                        "attempts": attempts,
+                        "parsed": {**parsed, "address": reviewed["address"]},
+                        "notices": [
+                            *state.get("notices", []),
+                            (
+                                f"명부의 동일 이름 주소를 확인하여 오타를 보정했습니다: "
+                                f"{correction['original']} → {correction['corrected']}. "
+                                f"근거: {correction['reason']}"
+                            ),
+                        ],
+                    }
+                return {
+                    "roster": reviewed,
+                    "attempts": attempts,
+                    "notices": [
+                        *state.get("notices", []),
+                        "모델이 요청 주소와 가입자 명부 주소의 일치를 확인했습니다.",
+                    ],
+                }
             if len(candidates) == 1 and not truncated:
                 candidate = candidates[0]
                 current = next(
@@ -200,6 +233,14 @@ async def roster_node(state):
                         f"같은 주소의 유일한 유사 이름을 자동 적용했습니다: {parsed['name']} → {result['name']}",
                     ],
                 }
+    except AddressReviewError as exc:
+        return {
+            "status": "blocked",
+            "response": str(exc),
+            "roster": {"status": "needs_confirmation"},
+            "as_lookup": state["as_lookup"],
+            "attempts": attempts,
+        }
     except (SheetsError, ValueError, KeyError, TimeoutError):
         if current:
             attempts.append(
@@ -243,6 +284,7 @@ async def as_node(state):
                 name_column=sheets.person_name_column,
                 address_column=sheets.person_address_column,
                 start_row=sheets.search_start_row,
+                corroborating_address=state["roster"].get("address"),
             )
         match = receipt(
             result,
@@ -268,6 +310,12 @@ async def as_node(state):
             if found
             else signal_message(state)
             + "AS시트에서 일치하는 행을 찾지 못해 변경하지 않았습니다.",
+        }
+    except AddressReviewError as exc:
+        return {
+            "status": "blocked",
+            "response": signal_message(state) + str(exc),
+            "as_lookup": {"status": "needs_confirmation"},
         }
     except (SheetsError, ValueError, KeyError, TimeoutError):
         return {
@@ -441,7 +489,6 @@ def after_as_lookup(state):
         return "result"
     if state["as_lookup"]["status"] == "found":
         return "as_update_step"
-    # A confirmed missing row is the only AS failure that can bypass the writer.
     return "member_note_step" if member_gate(state) else "result"
 
 
@@ -454,9 +501,9 @@ async def result_node(state):
     if not signal_verified(state):
         reason = "신호 확인이 완료되지 않아 AS 반영과 일반 사항 저장을 건너뛰었습니다."
     elif state["as_lookup"]["status"] == "failed":
-        reason = "AS 조회에 실패하여 AS 반영과 일반 사항 저장을 건너뛰었습니다."
+        reason = "AS 조회에 실패하여 AS 반영을 건너뛰었습니다."
     elif state["as_update"]["status"] in {"failed", "unknown"}:
-        reason = "AS 저장 결과를 확인하지 못해 일반 사항 저장을 건너뛰었습니다."
+        reason = "AS 저장 결과를 확인하지 못했습니다."
     else:
         reason = None
     if reason:

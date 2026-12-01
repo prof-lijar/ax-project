@@ -24,6 +24,7 @@ from ax_contracts.sheets import (
 )
 
 SCOPE = "https://www.googleapis.com/auth/spreadsheets"
+MIN_READ_TIMEOUT_SECONDS = 60.0
 
 
 class SheetsError(RuntimeError):
@@ -121,6 +122,14 @@ class GoogleSheetsClient:
         self.search_start_row = search_start_row
 
     async def _request(self, method, suffix="", **kwargs):
+        # AS reads can take longer than the shared workflow client's 20 seconds.
+        # Extend only the read phase of GETs; never change the shared client or
+        # mutation timeouts. Explicit request overrides and longer limits win.
+        if method.upper() == "GET" and "timeout" not in kwargs:
+            timeout = httpx.Timeout(self.client.timeout)
+            if timeout.read is not None:
+                timeout.read = max(timeout.read, MIN_READ_TIMEOUT_SECONDS)
+            kwargs["timeout"] = timeout
         token = await self.token_provider()
         try:
             response = await self.client.request(

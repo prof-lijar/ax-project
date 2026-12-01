@@ -4,7 +4,9 @@ import re
 import unicodedata
 from urllib.parse import quote
 
+from ax_integrations.address_review import address_facts, matching_addresses
 from ax_integrations.google_sheets import SheetsError
+from ax_integrations.road_address import road_parts, same_road_parts
 from ax_integrations.sheets_highlight import column_label, first_value, yellow
 
 MAX_SEARCH_CELLS = 100_000
@@ -26,10 +28,21 @@ def address_pattern(address):
     return re.compile(prefix + re.escape(value) + suffix)
 
 
+def person_address_predicate(address):
+    """Use whole road/building identity for road queries and literal search for partial queries."""
+    query = road_parts(address)
+    if query:
+        return lambda value: same_road_parts(query, road_parts(value))
+    if address_facts(address):
+        return lambda value: normalize_address(address) == normalize_address(value)
+    pattern = address_pattern(address)
+    return lambda value: bool(pattern.search(normalize_address(value)))
+
+
 async def search_address(
     client, *, sheet_id: int, address: str, columns: str | None = None
 ):
-    pattern = address_pattern(address)
+    matches_address = person_address_predicate(address)
     metadata = await client.metadata()
     tab = next(
         (
@@ -78,9 +91,27 @@ async def search_address(
             "/values/" + quote(span, safe=""),
             params={"valueRenderOption": "FORMATTED_VALUE"},
         )
-        for dr, row in enumerate(data.get("values", [])):
+        values = data.get("values", [])
+        reviewed = set()
+        if address_facts(address):
+            # A sheet can include names, phone numbers and unrelated free text.
+            # Only address-shaped cells are candidates for the model.
+            reviewed = await matching_addresses(
+                address,
+                [
+                    cell
+                    for row in values
+                    for cell in row
+                    if isinstance(cell, str)
+                    and address_facts(cell)
+                    and not matches_address(cell)
+                ],
+            )
+        for dr, row in enumerate(values):
             for column, value in enumerate(row):
-                if isinstance(value, str) and pattern.search(normalize_address(value)):
+                if isinstance(value, str) and (
+                    matches_address(value) or value in reviewed
+                ):
                     row_number = start + dr + 1
                     matches.setdefault(row_number, []).append(
                         {
@@ -128,9 +159,11 @@ async def highlight_address_row(client, *, sheet_id: int, address: str, columns=
         params={"ranges": targets, "valueRenderOption": "FORMATTED_VALUE"},
     )
     values = checks.get("valueRanges", [])
-    pattern = address_pattern(address)
+    selected = result["matches"][0]["cells"]
     if len(values) != len(targets) or any(
-        not pattern.search(normalize_address(first_value(value))) for value in values
+        cell["truncated"]
+        or normalize_address(first_value(value)) != normalize_address(cell["address"])
+        for value, cell in zip(values, selected)
     ):
         raise SheetsError(
             "Selected address changed during search; no highlight applied"

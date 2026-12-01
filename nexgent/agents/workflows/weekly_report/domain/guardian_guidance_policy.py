@@ -15,8 +15,10 @@ from .device_reception_policy import (
 )
 from .environment_policy import EnvironmentStatus, assess_environment
 from .risk_score_policy import RiskScoreStatus, assess_risk_score
+from .sleep_policy import assess_sleep
 
 GuideType = Literal[
+    "guide_sleep",
     "guide_activity",
     "guide_env",
     "guide_device_power",
@@ -45,7 +47,9 @@ def build_guardian_guides(metrics: WardWeeklyMetrics) -> list[GuardianGuide]:
 
     reception = assess_device_reception(metrics.current)
     environment = assess_environment(metrics)
+    sleep = assess_sleep(metrics.current.sleep, metrics.previous.sleep)
     return select_guardian_guides(
+        sleep_status=sleep.status if sleep else None,
         activity=assess_activity(metrics),
         environment_status=environment.status,
         environment_variant=environment.variant,
@@ -65,6 +69,7 @@ def select_guardian_guides(
     reception_kind: DeviceReceptionKind,
     risk_score_status: RiskScoreStatus,
     risk_detected_count: int,
+    sleep_status: str | None = None,
 ) -> list[GuardianGuide]:
     """Select approved cards from assessed conditions, including historical reports."""
     guides: list[GuardianGuide] = []
@@ -74,6 +79,10 @@ def select_guardian_guides(
         guides.append(_GUIDES[("guide_device_power", "device_data", 1)])
     elif reception_status == "CAUTION" and reception_kind == "device_position":
         guides.append(_GUIDES[("guide_device_pos", "device_data", 1)])
+
+    if sleep_status in {"CAUTION", "RISK"}:
+        variant = 2 if sleep_status == "RISK" else 1
+        guides.append(_GUIDES[("guide_sleep", "sleep", variant)])
 
     if activity.movement.status == "RISK" and activity.movement.trend == "decrease":
         variant = 1
@@ -120,6 +129,14 @@ def select_guardian_guides(
 
 
 _GUIDES: dict[tuple[GuideType, str, int], GuardianGuide] = {
+    ("guide_sleep", "sleep", 1): GuardianGuide(
+        "guide_sleep", "sleep", "CAUTION", 1, "수면 변화", "수면 패턴이 달라졌어요",
+        "수면 시간이 평소와 조금 달라졌어요.", "생활 확인하기", "GUI_SLEEP_01",
+    ),
+    ("guide_sleep", "sleep", 2): GuardianGuide(
+        "guide_sleep", "sleep", "RISK", 2, "수면 변화", "수면 패턴에 큰 변화가 있어요",
+        "수면 시간이 평소와 크게 달라졌어요.", "안부 전화하기", "GUI_SLEEP_02",
+    ),
     ("guide_activity", "movement_count", 1): GuardianGuide(
         guide_type="guide_activity",
         source="movement_count",
