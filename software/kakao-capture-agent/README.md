@@ -161,6 +161,13 @@ Previously named **Auto Catch**, this button runs a repeating pipeline: **watch 
 Run Agent (auto) also routes the following incoming worksheet commands through
 `POST /api/ax768/runs`. Keep each request in a single message bubble. A slash command can place the action keyword in any field. Keep the remaining worksheet arguments in the order shown below. Multiline registration forms use their heading on the first line.
 
+Incoming messages containing a supported action keyword are sent to AX768 even
+when their fields or serial number are incomplete, or the keyword appears in an
+ordinary sentence. The desktop preserves the message and sends unrecognized
+forms with `workflow_id: "auto"`; the server decides whether to perform a
+workflow or return a clarification. Outgoing and automated messages are still
+excluded. The server owns serial-length and other business validation.
+
 | Command | Fields after the command |
 | --- | --- |
 | 정보수정 | 이름/주소/새 연락처, or 항목/이름/주소/새 값 for 연락처, 생년월일, 이름 or 성별. Use 주소/이름/새 주소 for an address change. |

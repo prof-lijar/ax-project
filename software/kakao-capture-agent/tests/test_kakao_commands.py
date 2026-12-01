@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from app.api.incoming_llm import IncomingAnalysisError, IncomingMessage, parse_incoming
+from app.api.incoming_llm import IncomingMessage, parse_incoming
 from app.api.operations_client import OperationsResult, OperationsSettings
 from app.api.unified_operations import UnifiedOperationsClient
 from app.api.workflow_requests import extract_sources, kakao_command
@@ -116,7 +116,7 @@ def test_legacy_transcript_of_complete_power_commands_keeps_both_occurrences():
     assert extract_sources(None, incoming, threading.Event()) == [message, message]
 
 
-def test_failed_request_in_burst_leaves_following_requests_ready_after_recovery(queue, monkeypatch):
+def test_failed_request_in_burst_leaves_following_requests_ready_after_recovery(queue):
     jobs = ImageReplyQueue(queue)
     journal = OperationJournal(queue)
     original, _ = jobs.enqueue_pair("chat", b"before", b"burst")
@@ -128,13 +128,12 @@ def test_failed_request_in_burst_leaves_following_requests_ready_after_recovery(
         "kind": "incoming", "sender": "", "is_ai": False,
         "text": [{"text": "전원연결??"}, {"text": manager_command, "sender": "관리인"}],
     }), batch=True)
-    analyze = Mock(side_effect=IncomingAnalysisError("ambiguous analysis"))
-    monkeypatch.setattr("app.automation.unified_workflow.analyze_request", analyze)
     api = Mock()
+    api.run.side_effect = AgentError("server unavailable")
     processor = UnifiedProcessor(journal, api)
-    with pytest.raises(IncomingAnalysisError):
-        processor.answer(None, incoming, first["job_id"], threading.Event(), queue_each_request=True)
-    api.run.assert_not_called()
+    assert processor.answer(None, incoming, first["job_id"], threading.Event(), queue_each_request=True) is None
+    assert api.run.call_count == 1
+    assert api.run.call_args.args[0]["workflow_id"] == "auto"
     jobs.finish(original, "review")
     jobs = ImageReplyQueue(queue)
     sibling = jobs.claim("chat")
@@ -143,10 +142,12 @@ def test_failed_request_in_burst_leaves_following_requests_ready_after_recovery(
     assert journal.get(key + ":sms-routing") == "captured-routing"
     request = kakao_command(manager_command, "관리인")
     assert journal.get(key + ":plan") == [request]
+    api.run.side_effect = None
     api.run.return_value = OperationsResult("completed", "확인")
     cancel = threading.Event()
     assert processor.answer(None, IncomingMessage("incoming", manager_command), key, cancel) == "확인"
-    api.run.assert_called_once_with(request, cancel)
+    assert api.run.call_args.args == (request, cancel)
+    assert api.run.call_count == 2
     jobs.finish(key, "sent")
     assert jobs.claim("chat")["job_id"] == later
 

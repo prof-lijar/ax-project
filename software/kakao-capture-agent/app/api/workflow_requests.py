@@ -73,6 +73,23 @@ def device_action_keyword(message):
     return any(keyword in text for keyword in ACTION_KEYWORDS)
 
 
+def action_keyword_request(message, sender="", received_date=""):
+    """Forward keyword mentions unchanged for server-side command validation."""
+    if not isinstance(message, str) or not message.strip() or len(message) > 8000:
+        return None
+    text = compact(message)
+    matches = {workflow for alias, (workflow, _) in CHAT_COMMANDS.items()
+               if compact(alias) in text}
+    if not matches and not device_action_keyword(message):
+        return None
+    request = {"workflow_id": "auto", "message": message, "source": "kakao"}
+    if matches & MANAGER_WORKFLOWS and sender:
+        request["manager"] = sender
+    if matches & {"device_loss", "fault_confirmation", "device_collection"} and received_date:
+        request["received_date"] = received_date
+    return request
+
+
 def device_command(message):
     """Route a slash command verbatim; the AX768 server parses its business fields."""
     if not isinstance(message, str) or len(message) > 8000 or len(message.strip().splitlines()) != 1:
@@ -85,7 +102,7 @@ def device_command(message):
 
 
 def workflow_action_keyword(message):
-    return device_action_keyword(message) or installation_header(message) or kakao_command(message) is not None
+    return installation_header(message) or action_keyword_request(message) is not None
 
 
 def has_device_keyword(message):
@@ -230,7 +247,10 @@ def parse_sources(content, incoming):
 
 
 def extract_sources(llm, incoming, cancel):
-    if device_command(incoming.text) or kakao_command(incoming.text):
+    if len(incoming.text.strip().splitlines()) == 1 and (
+        device_command(incoming.text) or kakao_command(incoming.text)
+        or action_keyword_request(incoming.text)
+    ):
         return [incoming.text]
     # Older vision models can return a flat transcript. A run of complete
     # slash commands has explicit boundaries; keep repetitions in arrival order.
@@ -238,7 +258,8 @@ def extract_sources(llm, incoming, cancel):
     if len(lines) > 1 and all(device_command(line) for line in lines):
         return lines
     if not has_device_keyword(incoming.text) and not any(
-        installation_header(line) or kakao_command(line) for line in incoming.text.splitlines()
+        installation_header(line) or action_keyword_request(line)
+        for line in incoming.text.splitlines()
     ):
         return []
     messages = [

@@ -226,7 +226,6 @@ def test_exact_reply_once(queue, monkeypatch, status):
 @pytest.mark.parametrize("kind,text", [
     ("incoming", "안녕하세요"),
     ("incoming", "이영희/광명시 OO동 OO로 56"),
-    ("incoming", "정보수정/이영희/전화번호 변경"),
     ("incoming", "사진첨부/이영희/광명시 OO동 OO로 56"),
     ("incoming", "[자동 확인]\n위치조정 완료"),
     ("outgoing", MESSAGE),
@@ -281,29 +280,36 @@ def test_mixed_batch_filters_each_message_and_saved_replies(queue, monkeypatch, 
         )
     else:
         incoming = IncomingMessage("incoming", "\n".join(plan))
-    assert processor.answer(None, incoming, "job", threading.Event()) == (None if resume else REPLY)
+    assert processor.answer(None, incoming, "job", threading.Event()) == (
+        REPLY if resume else REPLY + "\n\n" + REPLY
+    )
     if resume:
         extract.assert_not_called()
-        operations.run.assert_not_called()
-    else:
         operations.run.assert_called_once()
-        assert operations.run.call_args.args[0]["message"] == MESSAGE
+        assert operations.run.call_args.args[0]["message"] == plan[2]
+    else:
+        assert [call.args[0]["message"] for call in operations.run.call_args_list] == [
+            MESSAGE, "정보수정/김영희/전화번호 변경 요청",
+        ]
     assert journal.get("job-0:api") is None
-    assert journal.get("job-2:api") is None
+    assert journal.get("job-2:api") is not None
 
 
-def test_resumed_unmatched_plan_ignores_old_reply(queue):
+def test_resumed_keyword_plan_ignores_old_reply_and_asks_server(queue):
     ImageReplyQueue(queue)
     journal = OperationJournal(queue)
     journal.claim("job:plan", "job", ["정보수정/이영희/전화번호 변경 요청"])
     journal.claim("job:reply", "job", "Old unrelated reply must never be sent")
-    operations = SimpleNamespace(run=Mock())
+    operations = SimpleNamespace(run=Mock(return_value=OperationsResult(
+        "needs_confirmation", "요청 내용을 확인해 주세요."
+    )))
     processor = UnifiedProcessor(journal, operations)
     incoming = UnifiedWorkflow.analyze_job(
         None, None, {"processor": processor, "job_id": "job"}, threading.Event()
     )
-    assert processor.answer(None, incoming, "job", threading.Event()) is None
-    operations.run.assert_not_called()
+    assert processor.answer(None, incoming, "job", threading.Event()) == "요청 내용을 확인해 주세요."
+    operations.run.assert_called_once()
+    assert operations.run.call_args.args[0]["workflow_id"] == "auto"
 
 
 def test_mixed_location_power_and_chatter_preserves_action_and_reply_order(queue, monkeypatch):
@@ -322,14 +328,31 @@ def test_mixed_location_power_and_chatter_preserves_action_and_reply_order(queue
     assert [call.args[0]["message"] for call in operations.run.call_args_list] == [MESSAGE, POWER_MESSAGE]
 
 
-def test_two_actions_in_one_message_never_guesses(queue, monkeypatch):
+def test_two_actions_in_one_message_are_sent_for_server_clarification(queue, monkeypatch):
     ImageReplyQueue(queue)
     message = "위치조정 및 전원연결/박철수/울진군 OO면 OO길 78"
     monkeypatch.setattr("app.automation.unified_workflow.extract_sources", lambda *a: [message])
-    operations = SimpleNamespace(run=Mock())
+    operations = SimpleNamespace(run=Mock(return_value=OperationsResult(
+        "needs_confirmation", "한 가지 작업을 입력해 주세요."
+    )))
     processor = UnifiedProcessor(OperationJournal(queue), operations)
-    assert processor.answer(None, IncomingMessage("incoming", message), "job", threading.Event()) is None
-    operations.run.assert_not_called()
+    assert processor.answer(None, IncomingMessage("incoming", message), "job", threading.Event()) == "한 가지 작업을 입력해 주세요."
+    operations.run.assert_called_once()
+    assert operations.run.call_args.args[0] == {
+        "workflow_id": "auto", "message": message, "source": "kakao",
+    }
+
+
+def test_installation_heading_takes_priority_over_other_action_keywords(queue):
+    ImageReplyQueue(queue)
+    message = "신규설치\n관리자: 가상인\n정보수정 참고 사항"
+    operations = SimpleNamespace(run=Mock(return_value=OperationsResult("blocked", "양식 확인")))
+    processor = UnifiedProcessor(OperationJournal(queue), operations)
+    assert processor.answer(
+        None, IncomingMessage("incoming", message, bubbles=(message,)),
+        "job", threading.Event(),
+    ) == "양식 확인"
+    assert operations.run.call_args.args[0] == {"workflow_id": "new_installation", "message": message}
 
 
 @pytest.mark.parametrize("message", ["안녕하세요", "위치조정 및 전원연결/박철수/OO길78"])
@@ -509,7 +532,7 @@ def test_default_worker(config, queue, region):
     ("incoming", POWER_MESSAGE, True),
     ("incoming", NATURAL_MESSAGE, False),
     ("incoming", "안녕하세요", False),
-    ("incoming", "정보수정/이영희/전화번호 변경", False),
+    ("incoming", "정보수정/이영희/전화번호 변경", True),
     ("outgoing", MESSAGE, False),
     ("outgoing", POWER_MESSAGE, False),
     ("incoming", "[자동 확인]\n" + MESSAGE, False),

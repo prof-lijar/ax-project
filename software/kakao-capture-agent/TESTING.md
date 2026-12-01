@@ -1,5 +1,22 @@
 # Validation and Windows acceptance
 
+## rc.59 local Windows build — 2026-12-01
+
+Built the Windows x64 executable locally with Windows Python 3.12.10 and
+PyInstaller under Wine. Source and packaged startup checks each passed all ten
+checks. PE and archive inspection confirmed rc.59 version metadata, the GUI
+subsystem, x64 architecture, 61 application modules matching the release source,
+and the bundled PowerShell and SQLite resources.
+
+The complete Windows suite under Wine produced **944 passed and 3 failed**.
+The failures are the same native accessibility cases documented for rc.58:
+`test_native_readonly_transcript_excludes_composer_and_reads_korean` and both
+`test_windows_helper_with_real_windowless_qml_editor` cases. The new keyword
+forwarding tests passed. Real KakaoTalk reply delivery still needs an on-device
+check; this remains an unsigned prerelease.
+
+Executable SHA-256: `46e7adc4b116d9395cb64aa35ae453f1d2a0e17a35bec4868ade65c90f27b6a3`.
+
 ## rc.58 local Windows build — 2026-12-01
 
 Built the Windows x64 executable locally using cached Windows Python 3.12.10

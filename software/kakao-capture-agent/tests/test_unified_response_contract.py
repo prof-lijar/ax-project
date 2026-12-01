@@ -11,6 +11,7 @@ import pytest
 from app.api.incoming_llm import IncomingMessage
 from app.api.operations_client import OperationsSettings
 from app.api.unified_operations import UnifiedOperationsClient, parse_unified_result
+from app.api.workflow_requests import action_keyword_request
 from app.automation.installation_sms import SMS_UNCERTAIN, InstallationSMS
 from app.automation.unified_workflow import UnifiedProcessor, UnifiedWorkflow
 from app.models import AgentError
@@ -101,6 +102,37 @@ def test_completed_information_update_with_verified_skips_reaches_kakao_reply(qu
     )
     assert reply == body["kakao-reply"]
     assert requests == [{"source": "kakao", "workflow_id": "information_update", "message": message}]
+
+
+@pytest.mark.parametrize("message", [
+    "고장확인/123",
+    "정보수정/이영희/전화번호 변경",
+    "기기교체 문의가 있습니다?",
+    "위치조정 및 전원연결/박철수/울진군 OO면 OO길 78",
+])
+def test_keyword_mentions_reach_server_clarification(queue, message):
+    ImageReplyQueue(queue)
+    body = envelope("needs_confirmation", None)
+    reply = "[자동 확인]\n요청 양식에 따라 한 건의 작업을 입력해 주세요."
+    body["response"] = body["kakao-reply"] = reply
+    requests = []
+    processor = UnifiedProcessor(OperationJournal(queue), client_for(body, requests))
+    assert processor.answer(
+        None, IncomingMessage("incoming", message, bubbles=(message,)),
+        "job", threading.Event(),
+    ) == reply
+    assert len(requests) == 1
+    assert requests[0]["message"] == message
+    assert requests[0]["source"] == "kakao"
+
+
+def test_auto_keyword_request_accepts_server_resolved_information_update():
+    _, body = completed_information_update()
+    message = "정보수정/이은경/기양영양길 29\n가입자 연락처: 01012346260"
+    request = action_keyword_request(message)
+    assert request["workflow_id"] == "auto"
+    client = UnifiedOperationsClient(OperationsSettings("https://example.test", "admin"), "test")
+    assert client.parse_run_result(body, request).response == body["kakao-reply"]
 
 
 @pytest.mark.parametrize("invalid", ["missing_inventory", "unverified", "skipped_rows", "skipped_member"])

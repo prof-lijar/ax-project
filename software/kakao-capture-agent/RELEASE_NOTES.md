@@ -1,5 +1,14 @@
 Download `VoyagerI-v<VERSION>-windows-x64.exe` from Assets and double-click it on Windows 10/11 (64-bit). Python, uv, and a separate installation step are not required. First launch may take a moment while bundled libraries unpack.
 
+## v0.1.0-rc.59 — 2026-12-01
+
+Run Agent now forwards incoming messages that contain a supported action keyword
+even when a slash command is incomplete, the serial has an unexpected length,
+or the keyword appears in an ordinary sentence. The server validates the
+request and can reply with a clarification. Complete commands retain their
+existing routing, and installation headings still take priority. Outgoing and
+automated messages remain excluded.
+
 ## v0.1.0-rc.58 — 2026-12-01
 
 Completed information updates now accept the server's four verified receipts:

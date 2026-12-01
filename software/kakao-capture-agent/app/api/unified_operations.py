@@ -16,6 +16,7 @@ from app.api.operations_client import (
 )
 from app.api.workflow_requests import (
     INSTALLATION,
+    action_keyword_request,
     device_command,
     installation_header,
     kakao_command,
@@ -200,6 +201,8 @@ class UnifiedOperationsClient(OperationsClient):
     def parse_run_result(self, body, payload):
         result = self.parse_response(body)
         if body.get("workflow_id") != payload["workflow_id"] and not (
+            payload.get("source") == "kakao" and payload["workflow_id"] == "auto"
+        ) and not (
             (payload["workflow_id"] == WORKFLOW_ID or payload.get("source") == "kakao")
             and body.get("workflow_id") is None
             and result.status == "needs_confirmation"
@@ -208,7 +211,8 @@ class UnifiedOperationsClient(OperationsClient):
         sms = body.get("sms")
         if isinstance(sms, dict) and sms.get("should_send") and body["workflow_id"] != INSTALLATION:
             fields = [s.strip() for s in payload["message"].split("/")]
-            if (payload.get("source") != "kakao" or payload["workflow_id"] != "information_update" or not result.completed
+            if (payload.get("source") != "kakao" or body["workflow_id"] != "information_update"
+                    or payload["workflow_id"] not in {"information_update", "auto"} or not result.completed
                     or compact(fields[0]) != "보호자추가" or len(fields) != 6):
                 raise AgentError("Unexpected guardian notification for this request")
             number = re.sub(r"\D", "", fields[4])
@@ -229,7 +233,10 @@ class UnifiedOperationsClient(OperationsClient):
                 raise AgentError("An incoming device action command is required; no workflow executed")
             return request
         if isinstance(request, dict) and request.get("source") == "kakao":
-            expected = kakao_command(request.get("message"), request.get("manager", ""), request.get("received_date", ""))
+            expected = (kakao_command(request.get("message"), request.get("manager", ""), request.get("received_date", ""))
+                        if request.get("workflow_id") != "auto" else
+                        action_keyword_request(request.get("message"), request.get("manager", ""),
+                                               request.get("received_date", "")))
             if expected != request:
                 raise AgentError("AX768 workflow does not match the received Kakao command")
             return request
