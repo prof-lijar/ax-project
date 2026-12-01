@@ -629,6 +629,41 @@ def test_screenshot_to_api_reply_keeps_watching(watching, monkeypatch, kind, tex
     assert w.llm.classify_latest.call_count == 3
 
 
+def test_explicit_restart_rechecks_latest_after_token_limited_screening(watching):  # noqa: F811
+    from tests.test_queued_visual_catch import finish
+
+    w = watching
+    w.service.command("stop")
+    w.service.dispatch(w.service.commands.get_nowait())
+    unified = UnifiedWorkflow(
+        w.desktop, w.capture, w.queue, w.service.config, w.sender,
+        w.service.stop_input, lambda png: None, lambda message: w.logs.append(message),
+    )
+    unified.clock = lambda: w.now[0]
+    operations = SimpleNamespace(run=Mock(return_value=OperationsResult("completed", REPLY, True)))
+    unified.processor_factory = lambda: UnifiedProcessor(unified.journal, operations)
+    unified.llm_factory = lambda _: w.llm
+    w.llm.classify_latest = Mock(side_effect=[
+        IncomingAnalysisError("LLM response incomplete", category="LLM output token limit reached"),
+        IncomingMessage("incoming", MESSAGE),
+    ])
+    w.service.auto_catch = w.service.general_auto_catch = w.workflow = unified
+
+    w.service.dispatch("auto_catch")
+    w.service.poll_auto_catch()
+    assert operations.run.call_count == 0
+    assert any("LLM output token limit reached" in line for line in w.logs)
+
+    w.service.command("stop")
+    w.service.dispatch(w.service.commands.get_nowait())
+    w.service.dispatch("auto_catch")
+    w.service.poll_auto_catch()
+    finish(w)
+    assert w.llm.classify_latest.call_count == 2
+    assert operations.run.call_count == 1
+    assert w.sent == [REPLY]
+
+
 def test_reset_discards_only_selected_unfinished_jobs_and_keeps_delivery_history(queue):
     jobs = ImageReplyQueue(queue)
     previous = [jobs.enqueue_pair("chat", b"before", bytes([i]))[0] for i in range(5)]

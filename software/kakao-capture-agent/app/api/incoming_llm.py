@@ -214,17 +214,28 @@ class IncomingLLM(WorkflowLLM):
             follow_redirects=False,
             trust_env=False,
         ) as client:
+            async def complete(response_format=None):
+                for budget in (4096, 8192):
+                    try:
+                        return await self.completion(
+                            client, messages, response_format=response_format,
+                            max_tokens=budget,
+                        )
+                    except InvalidCompletion as error:
+                        if error.category != "LLM output token limit reached" or budget == 8192:
+                            raise
+                        if cancel is not None:
+                            check_cancel(cancel)
+
             try:
                 if structured and not getattr(self, "json_mode_unsupported", False):
                     try:
-                        return await self.completion(
-                            client, messages, response_format={"type": "json_object"}
-                        )
+                        return await complete({"type": "json_object"})
                     except ResponseFormatUnsupported:
                         self.json_mode_unsupported = True
                         if cancel is not None:
                             check_cancel(cancel)
-                return await self.completion(client, messages)
+                return await complete()
             except InvalidCompletion as error:
                 if structured:
                     raise IncomingAnalysisError(str(error), category=error.category) from None

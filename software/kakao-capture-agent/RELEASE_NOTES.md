@@ -1,5 +1,15 @@
 Download `VoyagerI-v<VERSION>-windows-x64.exe` from Assets and double-click it on Windows 10/11 (64-bit). Python, uv, and a separate installation step are not required. First launch may take a moment while bundled libraries unpack.
 
+## v0.1.0-rc.60 — 2026-12-01
+
+Run Agent's incoming-message vision check starts with a 4,096-token output
+budget and retries once at 8,192 tokens if the model stops at the output limit.
+If the larger response also truncates, screening reports the limit without
+repeating the same frame three more times. No API action or Kakao reply is sent
+for an unverified message. Clicking Run Agent (auto) again starts a fresh check
+of the latest visible message, including after a token-limit failure. Focus
+recovery while watching does not start a fresh check.
+
 ## v0.1.0-rc.59 — 2026-12-01
 
 Run Agent now forwards incoming messages that contain a supported action keyword

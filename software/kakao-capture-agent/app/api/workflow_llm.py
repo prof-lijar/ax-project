@@ -124,13 +124,13 @@ class WorkflowLLM:
     def __init__(self, settings, token, transport=None):
         self.settings, self.token, self.transport = settings, token, transport
 
-    async def completion(self, client, messages, *, response_format=None):
+    async def completion(self, client, messages, *, response_format=None, max_tokens=2048):
         payload = {
             "model": self.settings.model,
             "messages": messages,
             "stream": False,
             "temperature": 0,
-            "max_tokens": 2048,
+            "max_tokens": max_tokens,
         }
         if response_format is not None:
             payload["response_format"] = response_format

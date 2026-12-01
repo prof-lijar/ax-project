@@ -202,6 +202,11 @@ To test recipient routing, enter one or more comma-separated numbers in **Instal
 
 Each explicit start checks the latest visible message before collecting further changes. Temporary focus recovery continues the current run.
 
+If vision classification reaches the LLM output limit, Run Agent retries once
+with a larger output budget. An unverified screen does not trigger an API call
+or chat reply. A new click on Run Agent (auto) checks the latest visible message
+again, even when the screen has not changed.
+
 Only incoming messages containing supported action keywords enter the workflow queue. Ordinary conversation, outgoing replies and UI changes are ignored. While keyword screening or an API call is running, the watcher continues capturing changed frames. Unscreened frames stay temporarily in memory and are checked in observation order; only matching action captures are saved. The temporary buffer is limited to 128 frames or 64 MiB per chat. If it fills, capture pauses visibly instead of silently discarding observations. Stop/restart clears this temporary buffer.
 
 Temporary focus loss before typing preserves the prepared reply and retries without repeating the API call. In multi-chat mode, other selected chats continue while the affected chat retries focus. Focus loss after input has started still requires review to avoid duplicate or misdirected replies.
