@@ -18,6 +18,7 @@ from .models import (
     ToolResult,
     UserWeeklyMetrics,
     UserWeeklyReport,
+    WardSleepWeek,
     WardWeeklyMetricDelta,
     WardWeeklyMetrics,
     WardWeeklyMetricSnapshot,
@@ -52,8 +53,11 @@ from .models import (
     WeeklyReportRequest,
     WeeklyReportRiskMetrics,
     WeeklyReportRiskSection,
+    WeeklyReportSleepCard,
+    WeeklyReportSleepSection,
     WeeklyReportSourceResponse,
     WeeklyReportTemplateData,
+    WeeklyReportWeekValues,
 )
 from .sumin import SuminTask
 
@@ -76,6 +80,7 @@ __all__ = [
     "ToolResult",
     "UserWeeklyMetrics",
     "UserWeeklyReport",
+    "WardSleepWeek",
     "WardWeeklyMetricDelta",
     "WardWeeklyMetricSnapshot",
     "WardWeeklyMetrics",
@@ -110,6 +115,9 @@ __all__ = [
     "WeeklyReportRequest",
     "WeeklyReportRiskMetrics",
     "WeeklyReportRiskSection",
+    "WeeklyReportSleepCard",
+    "WeeklyReportSleepSection",
     "WeeklyReportSourceResponse",
     "WeeklyReportTemplateData",
+    "WeeklyReportWeekValues",
 ]

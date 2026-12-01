@@ -4,8 +4,9 @@ import ctypes
 import threading
 import time
 from ctypes import wintypes
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
+from app.automation.qt_editor import qt_editor_session, uses_qt_editor
 from app.models import (
     AgentError,
     Cancelled,
@@ -91,6 +92,24 @@ class WindowsDesktop:
             result, key=lambda t: ("kakao" not in t.executable.lower(), t.executable.lower())
         )
 
+    def foreground_chat_target(self):
+        if not self.session_available():
+            raise TargetUnavailable("Unlock the Windows session before picking a chat")
+        hwnd = self.gui.GetForegroundWindow()
+        if not hwnd or not self.gui.IsWindowVisible(hwnd) or self.gui.IsIconic(hwnd):
+            raise AgentError("Open the conversation and click its typing area during the countdown")
+        target = self.identify(hwnd)
+        if (
+            PureWindowsPath(target.executable).name.lower()
+            not in {"kakaotalk.exe", "kakaotalkui.exe"}
+            or not target.title.strip()
+            or self.gui.GetForegroundWindow() != hwnd
+        ):
+            raise AgentError(
+                "The active window is not a titled KakaoTalk chat. Click Pick chat to try again."
+            )
+        return target
+
     def monitors(self):
         result = []
         for _, _, rectangle in self.api.EnumDisplayMonitors():
@@ -145,16 +164,19 @@ class WindowsDesktop:
         x, y = self.gui.ClientToScreen(target.hwnd, (0, 0))
         return Region(x, y, right - left, bottom - top), self.user.GetDpiForWindow(target.hwnd)
 
-    def validate(self):
+    def validate(self, *, require_capture=True):
         if not self.session_available():
             raise TargetUnavailable("Interactive desktop is locked or unavailable")
         client, dpi = self.geometry()
-        if self.config.selection is None:
-            raise ReselectionRequired("Restart the action to detect the conversation area")
-        region = self.config.selection.resolve(client, dpi, self.monitors())
         hwnd = self.config.target.hwnd
         if self.gui.GetForegroundWindow() != hwnd:
             raise ForegroundLost("Bring the selected conversation to the foreground")
+        if not require_capture:
+            # The reply sender checks the editor's bounds and obstructions separately.
+            return client
+        if self.config.selection is None:
+            raise ReselectionRequired("Restart the action to detect the conversation area")
+        region = self.config.selection.resolve(client, dpi, self.monitors())
         # Walk every window ABOVE the target, including same-process dialogs.
         other = self.gui.GetWindow(hwnd, self.con.GW_HWNDPREV)
         while other:
@@ -171,6 +193,21 @@ class WindowsDesktop:
             raise TargetUnavailable("Interactive desktop is locked or unavailable")
         target = self.config.target
         client, dpi = self.geometry()
+        if uses_qt_editor(target):
+            with qt_editor_session(target) as editor:
+                bounds = editor.locate()
+            if not client.contains(bounds) or bounds.width < 32 or bounds.top - client.top < 32:
+                raise AgentError("KakaoTalkUI editor leaves no visible conversation area")
+        else:
+            bounds = self.native_composer_bounds(target, client)
+        region = Region(0, 0, client.width, bounds.top - client.top)
+        selection = Selection(region, client.width, client.height, dpi)
+        selection.resolve(client, dpi, self.monitors())
+        if self.config.target != target or self.geometry() != (client, dpi):
+            raise ReselectionRequired("Chat moved or changed while detecting its message area")
+        return selection
+
+    def native_composer_bounds(self, target, client):
         composers = []
 
         def visit(handle, _):
@@ -195,12 +232,7 @@ class WindowsDesktop:
                 "Cannot identify one message box below the conversation. "
                 "Select the actual chat window and close search panels so its message box is visible."
             )
-        region = Region(0, 0, client.width, composers[0].top - client.top)
-        selection = Selection(region, client.width, client.height, dpi)
-        selection.resolve(client, dpi, self.monitors())
-        if self.config.target != target or self.geometry() != (client, dpi):
-            raise ReselectionRequired("Chat moved or changed while detecting its message area")
-        return selection
+        return composers[0]
 
     def request_target_activation(self):
         """Request activation from the Send button while the agent owns foreground."""
@@ -246,7 +278,7 @@ class WindowsDesktop:
             for thread in reversed(attached):
                 attach(current, thread, False)
 
-    def activate_target(self, cancel=None):
+    def activate_target(self, cancel=None, *, require_capture=True):
         """Bounded focus recovery for the exact target, including after an LLM wait."""
         cancel = cancel if cancel is not None else threading.Event()
         target = self.config.target
@@ -267,7 +299,7 @@ class WindowsDesktop:
                     raise TargetUnavailable("Interactive desktop is locked or unavailable")
                 self.geometry()
             if self.gui.GetForegroundWindow() == target.hwnd:
-                self.validate()
+                self.validate(require_capture=require_capture)
                 return
             if not attached_attempt and time.monotonic() >= fallback_at:
                 attached_attempt = True
@@ -283,7 +315,7 @@ class WindowsDesktop:
                 )
             cancel.wait(0.05)
 
-    def focus_reply_control(self, handle, cancel):
+    def focus_reply_control(self, handle, cancel, *, require_capture=True):
         """Click the verified edit control once; never guess message-box coordinates."""
         import pyautogui
 
@@ -296,7 +328,7 @@ class WindowsDesktop:
                 pyautogui.failSafeCheck()
             except pyautogui.FailSafeException:
                 raise Cancelled("Mouse fail-safe activated; test reply stopped") from None
-            self.validate()
+            self.validate(require_capture=require_capture)
             if not self.gui.IsChild(self.config.target.hwnd, handle):
                 raise AgentError("Message box no longer belongs to the selected chat")
 

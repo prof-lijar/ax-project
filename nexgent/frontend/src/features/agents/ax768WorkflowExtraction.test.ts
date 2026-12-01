@@ -58,3 +58,10 @@ describe("workflow-specific extraction", () => {
     await expect(extractWorkflowDraft("information_update", [], "x".repeat(8001), signal())).rejects.toThrow("8,000"); expect(fetch).not.toHaveBeenCalled();
   });
 });
+
+it("extracts labeled consent fields from wrapped local OCR for review", async () => {
+  const pages = [{filename:"consent.png", confidence:91, text:"동의서\n관리자: 박오수\nS/N:\n00200089\n가입자: 김하늘\n주민등록번호: 330925-2123456\n보호자 성명: 김바다"}];
+  const result = await extractWorkflowDraft("new_installation",pages,"신규설치",new AbortController().signal);
+  expect(result.message).toBe("관리자: 박오수\nS/N: 00200089\n가입자: 김하늘\n생년월일: 330925-2\n보호자성명: 김바다");
+  expect(result.needsReview).toBe(true);
+});

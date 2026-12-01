@@ -4,6 +4,37 @@ Date: 2026-08-03 (Agent Server added 2026-08-10)
 
 Status: Implemented and runtime verified on the Docker host.
 
+## Agent Server Chromium installer
+
+Date: 2026-11-25
+
+The Agent Server Dockerfile now installs Debian's `libatomic1` before running
+the Playwright installer. Playwright 1.65.2 bundles a Node executable that
+loads `libatomic.so.1` at startup on x86-64, before `--with-deps` can install
+Chromium's system packages. Separate Docker build steps for `uv sync` and the
+browser installer identify which command failed in plain build output.
+
+Locally, hiding just `libatomic.so.1` from the dynamic loader reproduced exit
+127 from `playwright --version`. With the library available, the same CLI
+reported 1.65.2 and headless Chromium opened an in-memory test page. The uv
+lock check and both development Compose configuration checks passed.
+
+Image validation is pending because the Docker socket requires an interactive
+sudo login on this host. From the Nexgent root, build the image and check that
+the installed browser can launch without starting the stack:
+
+```bash
+sudo docker compose --progress plain build agent-server
+sudo docker run --rm -i --network none ax-agent-server-dev:local /app/.venv/bin/python - <<'PY'
+from playwright.sync_api import sync_playwright
+
+with sync_playwright() as playwright:
+    browser = playwright.chromium.launch()
+    print(browser.version)
+    browser.close()
+PY
+```
+
 ## Update: Frontend Dependency Synchronization
 
 Date: 2026-08-10

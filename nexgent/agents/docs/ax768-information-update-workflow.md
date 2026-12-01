@@ -1,5 +1,68 @@
 # AX768 information-confirmation and update workflow
 
+## Kakao commands on the unified API
+
+The Kakao dispatcher sends `source="kakao"`, `kakao_version="1"`, the existing
+`information_version="2"` and one complete slash command. The graph parses
+each field directly. These forms follow the [Kakao operations manual](https://docs.google.com/spreadsheets/d/1zZ_WY1MzgEaY8f4HzaUbKy-ySVxug6lkGQrsBqGSS10/edit#gid=1828879787).
+
+| Command | Regional roster change |
+| --- | --- |
+| `정보수정/연락처/가입자명/기존주소/새번호` or `정보수정/가입자명/기존주소/새번호` | Subscriber phone |
+| `정보수정/생년월일/가입자명/기존주소/96.06.26` | Birthday, stored as `960626` |
+| `정보수정/이름/가입자명/기존주소/새이름` | Subscriber name |
+| `정보수정/성별/가입자명/기존주소/남성` | Gender, stored as 남 or 여 |
+| `정보수정/주소/가입자명/새주소` | Subscriber road address |
+| `보호자 추가/기존주소/가입자명/보호자명/새번호/관계` | First wholly empty guardian slot |
+| `보호자 수정/기존주소/가입자명/보호자명/새번호/관계` | Existing guardian matched uniquely by name |
+
+The graph checks all three configured rosters for one matching subscriber.
+An address change provides only the new address, so a same-name match in two
+roster rows blocks the operation. Other commands use the supplied existing address.
+The graph snapshots the original identity and uses it to find the applicable AS
+cases and Master record, including when the roster name or address changes.
+A verified absence of relevant AS cases yields a verified skip.
+
+For these commands the Master step appends the change to the subscriber’s
+general notes. The roster holds the corrected subscriber fields and guardian
+corrections. The Master account's name and address can therefore require
+reconciliation after a roster identity correction. For guardian additions the
+graph also verifies the subscriber’s phone against Master, creates or reuses
+the guardian by exact contact and name, and verifies the subscriber link and
+relationship before completing. These steps follow the [information-update scenario](https://docs.google.com/spreadsheets/d/1zZ_WY1MzgEaY8f4HzaUbKy-ySVxug6lkGQrsBqGSS10/edit#gid=2009410160).
+
+The three receipts are `roster`, `as_update` and `member_note`. Successful
+results identify the original roster subscriber as `subscriber_name` and
+`addressee`. A completed guardian addition provides the approved regional app
+guide in `sms` for one verified recipient. Repeating an already registered
+and linked guardian returns `should_send=false`. A failed or unverified step
+also suppresses SMS. The caller handles delivery.
+
+## Regional roster and AS targets
+
+Date: 2026-11-25
+
+The AX768 workbench lists five operational spreadsheets. The four roster and AS targets below are used for subscriber and service-case records.
+
+| File | Tab | Tab ID | First data row |
+| --- | --- | --- | --- |
+| [울진군 가입자 명부](https://docs.google.com/spreadsheets/d/1_jIWvIxH__3WinUn82FIxqIHElAM3EO6OLVAeLpp8WA/edit#gid=177570717) | 실시간 가입자 명부 | 177570717 | 6 |
+| [영덕군 가입자 명부](https://docs.google.com/spreadsheets/d/1D9Ya4A86UEDyvKC4PozAAI_HyTGfF78otqkAu-Ja9qk/edit#gid=2024273886) | 실시간 가입자 명부 | 2024273886 | 6 |
+| [광명시 실시간 가입자 명부](https://docs.google.com/spreadsheets/d/1jHgf86aiSqytxSfdQVkQNnIPqFGJhCEGBiJkcNgC6z4/edit#gid=376256673) | 실시간 대상자 명부_내부용 | 376256673 | 4 |
+| [안심지키미 AS](https://docs.google.com/spreadsheets/d/1Y0Mbd109lbaQfefjZIn3EOJlg5PG4cFlGsN_T-DXw8Y/edit#gid=2142794645) | AS 관리 | 2142794645 | 7 |
+
+The fifth file, [디바이스 설치확인](https://docs.google.com/spreadsheets/d/1RqzzEENhXhw9KsrzcfS25ING7c3PDZt10YMhBMwHzsk/edit#gid=1258042007), holds device inventory for all three regions and the 고장 기기 register. The workbench link opens its 울진 inventory tab.
+
+The 광명 tab has its road address in G, mobile number in H and guardian fields
+in J through U, all with headers on row 3. Read-only checks with the configured
+service account validated the sheet and tab IDs and the workflow's expected
+headers for all four targets. To apply source and environment changes to the shared
+Agent Server, run from the agents directory:
+
+```sh
+sudo docker compose -f ../compose.yaml up -d --build --no-deps agent-server
+```
+
 Date: 2026-11-12
 
 ## Contract and acceptance criteria

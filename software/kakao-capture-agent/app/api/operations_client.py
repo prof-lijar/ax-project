@@ -2,7 +2,8 @@
 
 import asyncio
 import json
-from dataclasses import dataclass
+import logging
+from dataclasses import dataclass, field
 from urllib.parse import urlsplit
 from uuid import UUID, uuid5
 
@@ -54,6 +55,7 @@ class OperationsResult:
     status: str
     response: str
     completed: bool = False
+    api_response: dict | None = field(default=None, kw_only=True)
 
 
 def parse_result(body):
@@ -68,6 +70,8 @@ def parse_result(body):
         not in {"completed", "disconnected", "not_found", "needs_confirmation", "blocked", "failed"}
         or not isinstance(response, str)
         or not response.strip()
+        or len(response) > 2000
+        or any(ord(c) < 32 and c not in "\r\n\t" for c in response)
     ):
         raise AgentError("Operations API result is incomplete; inspect the operations sheet")
     if status == "completed":
@@ -92,8 +96,7 @@ def parse_result(body):
             raise AgentError(
                 "Operations API completion lacks verified receipts; inspect the operations sheet"
             )
-    response = "".join(c for c in response if ord(c) >= 32 or c in "\n\t").strip()
-    return OperationsResult(status, response[:900], status == "completed")
+    return OperationsResult(status, response, status == "completed")
 
 
 class OperationsClient:
@@ -101,28 +104,50 @@ class OperationsClient:
     workflow_id = WORKFLOW_ID
     parse_response = staticmethod(parse_result)
 
-    def __init__(self, settings, password, transport=None):
+    def __init__(self, settings, password, transport=None, *, response_observer=lambda _: None):
         if not password:
             raise AgentError("Save the Nexgent password in Settings or set OPERATIONS_PASSWORD")
         self.settings, self.password, self.transport = settings, password, transport
+        self.response_observer = response_observer
+
+    def report_response(self, event):
+        # Debug display must never change whether an operation/reply succeeds.
+        try:
+            self.response_observer(event)
+        except Exception:
+            logging.getLogger(__name__).warning("Could not display operations API response")
 
     async def request(self, client, method, path, **kwargs):
         async with client.stream(method, self.settings.url + path, **kwargs) as response:
-            if not 200 <= response.status_code < 300:
+            workflow_response = path == self.endpoint
+            if not 200 <= response.status_code < 300 and not workflow_response:
                 raise AgentError(f"Operations API HTTP {response.status_code}; no automatic retry")
             body = bytearray()
             async for chunk in response.aiter_bytes():
                 body.extend(chunk)
                 if len(body) > 1_000_000:
+                    if workflow_response:
+                        self.report_response({"endpoint": path, "http_status": response.status_code,
+                                              "error": "Response exceeds 1 MB display limit"})
                     raise AgentError(
                         "Operations API response exceeds limit; inspect the operations sheet"
                     )
         try:
-            return json.loads(body)
+            parsed = json.loads(body)
         except ValueError:
+            if workflow_response:
+                self.report_response({"endpoint": path, "http_status": response.status_code,
+                                      "error": "Invalid JSON", "body": body.decode("utf-8", errors="replace")})
+            if not 200 <= response.status_code < 300:
+                raise AgentError(f"Operations API HTTP {response.status_code}; no automatic retry") from None
             raise AgentError(
                 "Operations API returned invalid JSON; inspect the operations sheet"
             ) from None
+        if workflow_response:
+            self.report_response({"endpoint": path, "http_status": response.status_code, "body": parsed})
+        if not 200 <= response.status_code < 300:
+            raise AgentError(f"Operations API HTTP {response.status_code}; no automatic retry")
+        return parsed
 
     async def execute(self, message, cancel):
         payload = self.request_payload(message)
@@ -160,7 +185,10 @@ class OperationsClient:
                 headers={**origin, "X-CSRF-Token": account["csrf_token"]},
                 json=payload,
             )
-            return self.parse_response(body)
+            return self.parse_run_result(body, payload)
+
+    def parse_run_result(self, body, payload):
+        return self.parse_response(body)
 
     def request_payload(self, message):
         return {"workflow_id": self.workflow_id, "message": message, "confirmed_name": None}

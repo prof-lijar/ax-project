@@ -6,7 +6,11 @@ import re
 
 from ax_contracts import WeeklyNarrative
 
-from workflows.weekly_report.domain.models import FactPackage, WeeklySummaryData
+from workflows.weekly_report.domain.models import (
+    FactPackage,
+    WeeklySummaryData,
+    WeeklySummarySection,
+)
 
 FORBIDDEN_PHRASES = (
     "위험합니다",
@@ -68,16 +72,8 @@ SUMMARY_CONNECTORS = (
     "반면",
 )
 
-REPORT_EXCLUDED_TOPIC_MARKERS = (
-    "수면",
-    "잠",
-    "기상",
-    "취침",
-    "밤중",
-    "깨어남",
-    "새벽 각성",
-    "출동",
-)
+SLEEP_MARKERS = ("수면", "잠", "기상", "취침", "밤중", "깨어", "새벽", "일어나", "일어난", "깨는")
+REPORT_EXCLUDED_TOPIC_MARKERS = (*SLEEP_MARKERS, "출동")
 
 TOPIC_MARKERS = {
     "자료 상태": (
@@ -213,29 +209,45 @@ def validate_summary_text(text: str, facts: FactPackage) -> str:
         raise ValueError("weekly summary must contain Korean")
     if re.search(r"\d", summary):
         raise ValueError("weekly summary must not contain digits")
-    if any(word in summary for word in FREE_SUMMARY_FORBIDDEN_WORDS):
+    data = facts.weekly_report_data
+    known_name = _known_subscriber_name(data.subscriber) if data is not None else None
+    # Names are identity data, not claims about sleep, safety, or other topics.
+    # Mask only complete name references; keep surrounding prose subject to checks.
+    prose = summary
+    if known_name:
+        prose = re.sub(
+            rf"(?<!\w){re.escape(known_name)}(?:님)?"
+            r"(?=$|[^\w]|(?:은|는|이|가|을|를|의|과|와|께서|께|에게)(?:$|[^\w]))",
+            "대상",
+            summary,
+        )
+    if any(word in prose for word in FREE_SUMMARY_FORBIDDEN_WORDS):
         raise ValueError("weekly summary contains a forbidden output word")
     if any(
-        phrase in summary for phrase in UNSUPPORTED_SAFETY_REASSURANCE_PHRASES
+        phrase in prose for phrase in UNSUPPORTED_SAFETY_REASSURANCE_PHRASES
     ):
         raise ValueError("weekly summary contains unsupported safety reassurance")
-    if "!" in summary or any(word in summary for word in ALARMING_SUMMARY_WORDS):
+    if "!" in summary or any(word in prose for word in ALARMING_SUMMARY_WORDS):
         raise ValueError("weekly summary contains alarming wording")
-    if any(phrase in summary for phrase in AWKWARD_SUPPORT_PHRASES):
+    if any(phrase in prose for phrase in AWKWARD_SUPPORT_PHRASES):
         raise ValueError("weekly summary contains persona-misaligned wording")
-    if any(marker in summary for marker in SUMMARY_EXCLUDED_MANAGEMENT_MARKERS):
+    if any(marker in prose for marker in SUMMARY_EXCLUDED_MANAGEMENT_MARKERS):
         raise ValueError("weekly summary mentions excluded risk-management content")
-    if any(phrase in summary for phrase in FORBIDDEN_PHRASES):
+    if any(phrase in prose for phrase in FORBIDDEN_PHRASES):
         raise ValueError("weekly summary contains forbidden categorical language")
-    if any(phrase in summary for phrase in UNRELATED_FILLER_PHRASES):
+    if any(phrase in prose for phrase in UNRELATED_FILLER_PHRASES):
         raise ValueError("weekly summary contains unrelated filler")
-    if any(phrase in summary for phrase in LEGACY_REPORT_PERIOD_PHRASES):
+    if any(phrase in prose for phrase in LEGACY_REPORT_PERIOD_PHRASES):
         raise ValueError("weekly summary contains a legacy report-period phrase")
-    if any(marker in summary for marker in REPORT_EXCLUDED_TOPIC_MARKERS):
+    sleep = data.sleep_pattern if data else None
+    sleep_mentioned = any(marker in prose for marker in SLEEP_MARKERS)
+    if sleep and not _includes_sleep_finding(prose, sleep):
+        raise ValueError("weekly summary omits verified sleep finding")
+    if (not sleep and sleep_mentioned) or "출동" in prose:
         raise ValueError("weekly summary mentions a report-excluded topic")
-    if any(phrase in summary for phrase in URGENT_NARRATIVE_PHRASES):
+    if any(phrase in prose for phrase in URGENT_NARRATIVE_PHRASES):
         raise ValueError("weekly summary contains urgent wording")
-    if any(ending in summary for ending in FORMAL_NARRATIVE_ENDINGS):
+    if any(ending in prose for ending in FORMAL_NARRATIVE_ENDINGS):
         raise ValueError("weekly summary must use warm haeyo register")
     if len(summary) > 500:
         raise ValueError("weekly summary must contain at most 500 characters")
@@ -262,20 +274,18 @@ def validate_summary_text(text: str, facts: FactPackage) -> str:
     if summary.count("안부") > 1:
         raise ValueError("weekly summary repeats the same action intent")
 
-    data = facts.weekly_report_data
     if data is not None:
-        known_name = _known_subscriber_name(data.subscriber)
         if known_name is not None and known_name not in summary:
             raise ValueError("weekly summary omits the known subscriber name")
         if known_name is not None and any(
-            reference in summary for reference in GENERIC_SUBSCRIBER_REFERENCES
+            reference in prose for reference in GENERIC_SUBSCRIBER_REFERENCES
         ):
             raise ValueError("weekly summary uses a generic subscriber reference")
         if data.device_status.status == "자료 없음":
-            _validate_no_reception_summary(summary, sentences)
+            _validate_no_reception_summary(summary, sentences, bool(sleep))
             return summary
 
-        _validate_opening(sentences[0], known_name, data)
+        _validate_opening(sentences[0], data)
 
         material_markers = (
             (data.living_activity.status, ("활동",), "생활 활동"),
@@ -313,16 +323,44 @@ def validate_summary_text(text: str, facts: FactPackage) -> str:
     return summary
 
 
-def _validate_no_reception_summary(summary: str, sentences: list[str]) -> None:
+def _includes_sleep_finding(prose: str, sleep: WeeklySummarySection) -> bool:
+    # Check the finding itself. A bedtime change cannot be summarized as less sleep.
+    tag = sleep.summary or ""
+    if tag.startswith("취침"):
+        subjects = ("잠드", "잠든", "잠들", "드는 시간", "취침")
+    elif tag.startswith("기상"):
+        subjects = ("일어나", "일어난", "기상", "일어났")
+    elif tag.startswith("새벽"):
+        subjects = ("새벽", "밤중", "깬", "깨는", "깨어")
+    else:
+        subjects = ("수면 시간", "수면시간", "자는 시간", "잔 시간", "잠자는 시간")
+    if sleep.status == "GOOD":
+        predicates = ("비슷", "일정", "유지", "평소 수준")
+    elif tag.endswith("감소"):
+        predicates = ("줄", "감소", "짧")
+    elif tag.endswith("증가"):
+        predicates = ("늘", "증가", "잦", "자주")
+    else:
+        predicates = ("달라", "달랐", "달리", "변화", "바뀌", "바뀐", "바뀌었")
+    subject = "|".join(subjects)
+    predicate = "|".join(predicates)
+    return re.search(rf"(?:{subject})[^.,!?]{{0,40}}(?:{predicate})", prose) is not None
+
+
+def _validate_no_reception_summary(summary: str, sentences: list[str], has_sleep: bool) -> None:
     required = (
         "생활 정보가 들어오지 않은 날이 있었어요",
         "기기 전원이 잘 연결되어 있는지 확인해 주세요",
     )
-    if len(sentences) != 2 or not all(phrase in summary for phrase in required):
+    sentence_counts = (2, 3) if has_sleep else (2,)
+    if (
+        len(sentences) not in sentence_counts
+        or required[0] not in summary
+        or required[1] not in sentences[-1]
+    ):
         raise ValueError("weekly summary must use the no-reception two-sentence copy")
     unrelated = (
         "생활 모습",
-        "평소와",
         "전반적인 수신 상태",
         "상태 점수",
         "생활 활동",
@@ -330,6 +368,8 @@ def _validate_no_reception_summary(summary: str, sentences: list[str]) -> None:
         "집 안",
         "살펴볼 기록",
     )
+    if not has_sleep:
+        unrelated += ("평소와",)
     if any(phrase in summary for phrase in unrelated):
         raise ValueError("weekly summary adds unsupported no-reception assessment")
 
@@ -351,10 +391,9 @@ def _validate_closing_order(
 
 def _validate_opening(
     first_sentence: str,
-    known_name: str | None,
     data: WeeklySummaryData,
 ) -> None:
-    expected = f"지난 한 주 {known_name}님은" if known_name else "지난 한 주"
+    expected = summary_opening(data.subscriber)
     if not first_sentence.startswith(expected):
         raise ValueError("weekly summary must use the required opening format")
     opening_remainder = first_sentence.removeprefix(expected).lstrip()
@@ -376,9 +415,24 @@ def _validate_opening(
 
 def _known_subscriber_name(value: str) -> str | None:
     name = normalize_summary_subscriber_name(value)
-    if not name or re.search(r"\d", name) or name.startswith("관리 대상"):
+    if (
+        not name
+        or name in GENERIC_SUBSCRIBER_REFERENCES
+        or re.search(r"\d", name)
+        or name.startswith("관리 대상")
+    ):
         return None
     return name
+
+
+def summary_opening(subscriber: str) -> str:
+    """Use the same name/honorific convention for validation and fallback."""
+
+    name = _known_subscriber_name(subscriber)
+    if name is None:
+        return "지난 한 주"
+    # The supplied value is the full name, even when its last syllable is 님.
+    return f"지난 한 주 {name}님은"
 
 
 def normalize_summary_subscriber_name(value: str) -> str:
@@ -393,7 +447,8 @@ def _has_attention_signal(facts: FactPackage) -> bool:
     if data is None:
         return False
     return (
-        data.overall.status in {"CAUTION", "RISK"}
+        (data.sleep_pattern is not None and data.sleep_pattern.status in {"CAUTION", "RISK"})
+        or data.overall.status in {"CAUTION", "RISK"}
         or any(
             section.status in {"CAUTION", "RISK"}
             for section in (

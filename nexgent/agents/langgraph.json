@@ -10,6 +10,12 @@
     "ansimk_weekly_reporter": "./workflows/weekly_report/graph.py:graph",
     "ax768_workflow": "./workflows/ax768/unified_graph.py:graph",
     "ax768_information_extraction": "./workflows/ax768/information_extraction.py:graph",
+    "ax768_device_loss": "./workflows/ax768/device_loss.py:graph",
+    "ax768_device_collection": "./workflows/ax768/device_collection.py:graph",
+    "ax768_device_replacement": "./workflows/ax768/device_replacement.py:graph",
+    "ax768_new_installation": "./workflows/ax768/new_installation.py:graph",
+    "ax768_fault_confirmation": "./workflows/ax768/fault_confirmation.py:graph",
+    "ax768_installation_confirmation": "./workflows/ax768/installation_confirmation.py:graph",
     "ax768_information_update": "./workflows/ax768/information_update.py:graph"
   },
   "env": ".env"

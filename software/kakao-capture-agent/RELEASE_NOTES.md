@@ -1,5 +1,118 @@
 Download `VoyagerI-v<VERSION>-windows-x64.exe` from Assets and double-click it on Windows 10/11 (64-bit). Python, uv, and a separate installation step are not required. First launch may take a moment while bundled libraries unpack.
 
+## v0.1.0-rc.57 — 2026-11-30
+
+Vision requests now apply mild local contrast and bounded edge sharpening after
+the existing 2× enlargement. This covers startup screenshots, before/after
+comparisons, saved-image analysis and Test Workflow. Bubble colors and positions
+are retained; original screenshots remain unchanged. Preprocessing does not
+reconstruct text or verify transcription accuracy. Real-capture OCR validation
+remains pending.
+
+## v0.1.0-rc.56 — 2026-11-30
+
+Incoming-action screenshot screening retries connection failures and timeouts up to twice, waiting 5 and 10 seconds before retrying the same screenshots. Stop cancels the retry wait. If all three attempts fail, the agent pauses and reports the exhausted attempts. Retry attempts are recorded in the diagnostic log.
+
+This change is limited to screening. AX768 operations, KakaoTalk submissions, HTTP-error handling and the existing malformed-analysis retry policy remain unchanged.
+
+## v0.1.0-rc.55 — 2026-11-27
+
+Vision requests now enlarge the complete screenshot to twice its width and height before sending it to the configured model. This applies to startup snapshots, before/after comparisons, saved-image analysis and Test Workflow. Original captures and previews remain unchanged; no message cropping is applied.
+
+The supplied screenshot was checked through the actual application code with `gemma-4-31b`: the 748×1268 image returned the correct `영덕대게로` spelling. This is one successful sample, not a guarantee of OCR accuracy.
+
+The current unified API responses passed desktop compatibility checks for all supported workflows, including blocked collection and skipped loss AS steps. API text is preserved, and SMS decisions continue to follow the existing contract. Response parsing loads image-processing libraries only when vision preprocessing is used.
+
+## v0.1.0-rc.54 — 2026-11-26
+
+Device slash commands now use the web workbench's request directly: `workflow_id`, original `message`, and `confirmed_name: null`. Run Agent and device mode skip a second LLM parse of these commands. For a device response with `ok: true`, the exact `response` text is sent; the desktop no longer independently checks completion receipts or requires a duplicate `kakao-reply` field. Reply text limits and one-attempt delivery tracking remain in place.
+
+Continuous watching now captures changed frames while keyword screening is busy. Frames are screened in order from a bounded temporary memory buffer; only incoming action-keyword matches are saved and queued as workflows. Ordinary messages do not create workflow tasks. Slow API calls and a failed API attempt do not prevent later matched requests from being processed in order.
+
+Temporary focus loss before typing keeps the prepared reply for recovery without repeating the API operation. In multi-chat mode, other selected chats keep running while the affected chat retries focus.
+
+Restarting Run Agent archives old review captures as history and clears pending work for the selected chat before checking its latest visible message. Archived captures retain their evidence and are never replayed. Their counts no longer appear in the new run.
+
+Failed screenshot analysis keeps the last successfully screened message baseline for the next display change. Activity now reports when screening starts and when no incoming action keyword is found. The status shows screening time while analysis is running.
+
+An **API Responses** tab next to Activity displays the last 50 AX768 response bodies as formatted JSON, with chat, timestamp and HTTP status, plus copy and clear controls. It includes invalid response contracts and HTTP error bodies; authentication responses and headers are excluded. Live chats, device mode and saved-image tests share this view.
+
+## v0.1.0-rc.53 — 2026-11-26
+
+AX768 replies now follow the unified response contract. The client requires an execution ID, consistent `status`/`ok`/`verified`, matching nonempty `response` and `kakao-reply` strings, and structured issues for unsuccessful outcomes. Business failures are sent unchanged, including partial completion and unknown-write wording. A legitimately skipped AS row does not turn a completed workflow into a failure.
+
+Each operation records its job ID, original request, API execution ID, full response, exact outgoing text, and observed chat submission outcome. Resumed API attempts never replay saved messages; new identical incoming messages execute independently. Device mode uses the unified endpoint and sends no greeting.
+
+Installation and guardian addition append only the authorized SMS outcome observed by the client: provider acceptance, test-number routing, sandbox acceptance, or uncertainty. Provider acceptance is described as request acceptance, not confirmed phone delivery. The complete reply including its SMS notice must fit 2,000 characters; longer replies are retained for review without being sent.
+
+**Backend compatibility:** the unified API must provide the fields above. Installation `kakao-reply` must be a complete string; stage lists belong in receipts. Missing or inconsistent envelopes stay in the activity log and produce no chat reply.
+
+## v0.1.0-rc.52 — 2026-11-26
+
+Each click on **Run Agent (auto)** or **Restart Agent (auto)** clears unfinished tasks in each selected chat and reads its current screenshot. If the latest visible message is an incoming action request, VoyagerI starts its workflow even if a previous run attempted the same message. A previously submitted API call or message may still complete.
+
+The agent then watches each selected chat for new action keywords and processes matching messages in arrival order. Messages awaiting delivery review stay in the review list.
+
+## v0.1.0-rc.51 — 2026-11-26
+
+Run Agent checks changed chat frames in memory. It saves a screenshot and queues a workflow only when a newly received participant message contains a supported action keyword. Slash commands accept the action keyword first, in the middle, or last. Keep the other worksheet fields in their expected order.
+
+Each selected chat processes its own requests in arrival order. Separate bubbles with identical commands get separate jobs, including when KakaoTalk hides a repeated sender label. Restarting a multi-window run resumes pending requests for those chats. Messages that scroll out of view between readings can still be missed.
+
+## v0.1.0-rc.50 — 2026-11-25
+
+**Run Agent (auto)** recognizes the Kakao worksheet commands for information updates, guardian additions and corrections, device replacement, collection, loss, installation lookup and fault confirmation. It sends the original message and matching workflow ID to the AX768 unified API. These commands require the matching Nexgent backend and agent-server update.
+
+Verified guardian additions use the configured Bizgo routing. The desktop checks the recipient against the incoming command and records the SMS attempt before sending. **Run Image Test** displays the API result and skips chat and phone delivery.
+
+When a new installation is held for a disconnected device, the reply asks for a power check and lists the held steps. Other incomplete installations show the recorded issue summary.
+
+## v0.1.0-rc.49 — 2026-11-25
+
+Each click on **Run Agent (auto)** starts with a fresh screenshot of each selected chat. The latest visible incoming request is processed first. Pending captures from earlier runs leave the active queue. Existing workflow receipts still prevent a repeated registration or reply on restart.
+
+**Run Image Test** now submits a complete incoming 신규설치 form to AX768 and displays the registration result. The test can update registration records and sends no chat reply or guardian SMS. Reopening an image previously skipped for this issue rechecks the form if no API call was attempted.
+
+## v0.1.0-rc.48 — 2026-11-25
+
+Run Agent (auto) checks extracted incoming messages for device-action keywords. A complete command such as `위치조정/이은경/헌릉로8길58` goes directly to AX768. Ordinary chat is skipped locally. The agent checks intent for free-form messages that mention a supported action.
+
+Malformed or incomplete LLM analysis responses now use the capture queue’s three-attempt limit. After the third failure, the agent retains the capture for review and processes the remaining queue in order.
+
+## v0.1.0-rc.47 — 2026-11-25
+
+When the AX768 API returns structured 신규설치 results, the Kakao reply lists the subscriber roster, device inventory, master-page registration, and guardian SMS status. Item 4 shows `보호자 앱설치문자 발송 : 완료` after Bizgo accepts every part for every production guardian number. Blocked or failed registrations show the individual stage results and the issue summary.
+
+The reply heading reports device signal confirmation when the API supplies that result. Older API responses still use the text reply format.
+
+## v0.1.0-rc.46 — 2026-11-25
+
+VoyagerI opens in Korean by default. To switch to English, open **설정 → 언어**, choose **English**, and click **설정 저장**. The interface updates immediately and remembers the selection.
+
+For 신규설치 registrations, once Bizgo accepts every part of the installation guide for every production guardian number, the Kakao reply says “보호자님께 앱 설치 안내 문자를 성공적으로 발송했습니다.” and lists the last four digits of each guardian number. Sandbox runs, test-number sends, and unconfirmed sends have their own status messages.
+
+## v0.1.0-rc.45 — 2026-11-24
+
+**Run Agent (auto)** recognizes incoming forms headed `신규설치` or `가입자신규설치` and sends the complete form to the updated AX768 unified API. For verified registrations, VoyagerI sends the API’s installation guide through Bizgo and replies in the originating KakaoTalk chat. Blocked registrations use the API’s Kakao reply and skip SMS. Existing 위치조정 and 전원연결 requests continue to use the device workflow.
+
+To redirect installation guides, open **Settings → Bizgo**, enable **Test Bizgo SMS for 신규설치**, and enter comma-separated installation test numbers. For delivery to those phones, clear **Bizgo sandbox**. Registration still runs when testing SMS routing. The chat reply identifies redirected, sandbox, or unconfirmed sends.
+
+## v0.1.0-rc.44 — 2026-11-24
+
+**KakaoTalkUI conversation windows.** Select Window and Select Agent Chats now include Pick chat. Click the intended conversation and review its title, program name and window handle before confirming. For KakaoTalkUI.exe, VoyagerI uses Windows accessibility to locate the Qt message box, derive the conversation area for capture and monitoring, and verify drafts before sending replies. This applies to every selected conversation, including each window in a multi-chat run.
+
+## v0.1.0-rc.42 — 2026-11-24
+
+**Send Test Reply** now finds the selected chat’s message box directly. Previously it could focus the chat and pause with “Cannot identify one message box below the conversation” before typing. The test now works with an expanded composer above the midpoint and recognizes KakaoTalk’s native RichEdit reply field when another editor is present. Activity lists control details if the editor cannot be identified. The sender verifies focus and the exact draft before pressing Enter once.
+
+## v0.1.0-rc.41 — 2026-11-23
+
+**Live logs for each chat.** Activity now has a named tab for each selected KakaoTalk chat, plus All activity for the combined stream. Hidden tabs continue updating. Capture, processing and reply events follow each chat's stable identity, even when titles are identical. Stop/Pause appears in every affected chat's log. Each view keeps the latest 300 lines and preserves your position when reading earlier events.
+
+**Drag-and-drop image tests.** Drop one PNG, JPEG or BMP onto the Test tools preview, or use Choose Capture Image. Both methods use the same validation and unified API workflow. Dropping selects and previews the image; click Run Image Test to process it. Invalid files preserve the previous selection, and replacement is disabled during an active run. Test output stays in the app; no KakaoTalk reply or SMS is sent.
+
+The full Linux suite passed 573 tests, with 24 Windows-only checks skipped. Windows tests and source/packaged startup checks must pass before publication. Real KakaoTalk operation and native Explorer dragging still require an on-device check. No additional backend change is needed for these UI features; the rc.39 server update remains necessary for the revised missing-roster response.
+
 ## v0.1.0-rc.40 — 2026-11-23
 
 Includes the rc.39 application changes below. Tag builds now publish the EXE, SHA-256 checksum and `self-test.json` directly as GitHub release assets, without a duplicate Actions artifact upload. This avoids the Actions artifact-storage quota that blocked rc.39 publication after all 587 Windows tests, EXE packaging and startup checks had passed. Manual branch builds continue to produce Actions artifacts.

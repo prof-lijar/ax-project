@@ -49,7 +49,7 @@ def test_unverified_or_invalid_saved_result_is_rejected(change):
 
 def test_case_requires_new_runtime_capability(monkeypatch):
     api,requests=client(monkeypatch,version='1')
-    assert api.post('/api/ax768/runs',json=BODY,headers=authenticated_headers()).status_code==409
+    assert api.post('/api/ax768/runs',json=BODY,headers=authenticated_headers()).json()["status"]=="blocked"
     assert not requests
 
 

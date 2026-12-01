@@ -2,16 +2,21 @@
 
 import ctypes
 import time
+from contextlib import contextmanager
 from ctypes import wintypes
+from pathlib import PureWindowsPath
 
 from app.automation.composer_text import composer_is_empty
 from app.automation.keyboard_input import press_enter
+from app.automation.qt_editor import qt_editor_session, uses_qt_editor
+from app.automation.reply_service import TestReplySender
 from app.models import AgentError, Cancelled, Region, SubmissionObservation, covered_by_monitors
 
 
 class WindowsComposer:
-    def __init__(self, desktop, report=lambda _: None):
+    def __init__(self, desktop, report=lambda _: None, *, require_capture=True):
         self.desktop = desktop
+        self.require_capture = require_capture
         self.report = report
         self.cancel = None
 
@@ -22,13 +27,16 @@ class WindowsComposer:
             raise Cancelled("Test reply cancelled")
         d = self.desktop
         self.report("Activating the selected conversation for the test reply")
-        d.activate_target(cancel)
-        region = d.validate()
+        d.activate_target(cancel, require_capture=self.require_capture)
+        region = d.validate(require_capture=self.require_capture)
         candidates = []
         diagnostics = []
+        kakao_fields = set()
 
         def visit(handle, _):
             description, is_edit = self.control_description(handle)
+            if not self.require_capture and is_edit and self.is_kakao_message_box(handle):
+                kakao_fields.add(handle)
             try:
                 self.validate_control(handle, region)
             except AgentError as error:
@@ -38,6 +46,9 @@ class WindowsComposer:
             diagnostics.append((is_edit, f"{description}: eligible"))
 
         d.gui.EnumChildWindows(d.config.target.hwnd, visit, None)
+        if kakao_fields:
+            # A blocked native reply field must never redirect input to a search/draft editor.
+            candidates = [handle for handle in candidates if handle in kakao_fields]
         if len(candidates) != 1:
             # Control metadata only: never query or log captions, drafts, or chat text.
             diagnostics.sort(key=lambda entry: not entry[0])
@@ -50,6 +61,10 @@ class WindowsComposer:
                 self.report(
                     f"Composer diagnostic: {len(diagnostics) - 20} additional controls omitted"
                 )
+            if not diagnostics:
+                self.report(
+                    "If the typing area belongs to KakaoTalkUI, pick the chat by clicking it in Select Window or Select Agent Chats"
+                )
             raise AgentError(
                 f"Found {len(candidates)} supported message boxes in the selected chat. "
                 "See Composer diagnostic lines; no reply sent"
@@ -57,9 +72,9 @@ class WindowsComposer:
         handle = candidates[0]
         if cancel.is_set():
             raise Cancelled("Test reply cancelled")
-        self.validate_control(handle, d.validate())
+        self.validate_control(handle, d.validate(require_capture=self.require_capture))
         self.report("Message box identified; focusing it automatically")
-        d.focus_reply_control(handle, cancel)
+        d.focus_reply_control(handle, cancel, require_capture=self.require_capture)
         deadline = time.monotonic() + 1
         while True:
             if cancel.is_set():
@@ -67,7 +82,7 @@ class WindowsComposer:
             # Validate focus after the OS has processed the click, without sending another click.
             try:
                 if self.focused() == handle:
-                    return
+                    return handle
             except Cancelled:
                 raise
             except AgentError:
@@ -85,7 +100,7 @@ class WindowsComposer:
         except pyautogui.FailSafeException:
             raise Cancelled("Mouse fail-safe activated; test reply stopped") from None
         d = self.desktop
-        capture_region = d.validate()
+        capture_region = d.validate(require_capture=self.require_capture)
         target = d.config.target
         thread, pid = d.process.GetWindowThreadProcessId(target.hwnd)
         if pid != target.pid:
@@ -127,13 +142,25 @@ class WindowsComposer:
         except Exception:
             return "control metadata unavailable", False
 
-    def validate_control(self, handle, _capture_region):
+    def is_kakao_message_box(self, handle):
+        d = self.desktop
+        target = d.config.target
+        # KakaoTalk exposes its message editor as direct child RichEdit control 1006.
+        return (
+            PureWindowsPath(target.executable).name.lower() == "kakaotalk.exe"
+            and d.gui.GetClassName(handle).lower() == "richedit50w"
+            and d.gui.GetParent(handle) == target.hwnd
+            and d.gui.GetDlgCtrlID(handle) == 1006
+            and d.process.GetWindowThreadProcessId(handle)[1] == target.pid
+        )
+
+    def validate_control(self, handle, _region):
         d = self.desktop
         name = d.gui.GetClassName(handle).lower()
         style = d.gui.GetWindowLong(handle, -16)  # GWL_STYLE
         if not (name == "edit" or name.startswith("richedit")):
             raise AgentError("Unsupported control class")
-        if not style & 0x0004:
+        if not style & 0x0004 and (self.require_capture or not self.is_kakao_message_box(handle)):
             raise AgentError("Unsupported single-line control (not a multiline composer)")
         if style & (0x0020 | 0x0800):
             raise AgentError("Unsupported read-only or password control")
@@ -141,6 +168,10 @@ class WindowsComposer:
             raise AgentError("Control is hidden or disabled")
         left, top, right, bottom = d.gui.GetWindowRect(handle)
         region = Region(left, top, right - left, bottom - top)
+        self.validate_bounds(region)
+
+    def validate_bounds(self, region):
+        d = self.desktop
         client, _ = d.geometry()
         if (
             region.width <= 0
@@ -196,7 +227,7 @@ class WindowsComposer:
     def read_after_send(self, handle):
         """Read the original composer without requiring that it still owns keyboard focus."""
         d = self.desktop
-        region = d.validate()
+        region = d.validate(require_capture=self.require_capture)
         target = d.config.target
         if (
             not d.gui.IsChild(target.hwnd, handle)
@@ -205,7 +236,7 @@ class WindowsComposer:
             raise AgentError("Original message box is no longer in the selected conversation")
         self.validate_control(handle, region)
         text = self.read_text(handle)
-        d.validate()
+        d.validate(require_capture=self.require_capture)
         return text
 
     def write(self, handle, text):
@@ -267,3 +298,60 @@ class WindowsComposer:
                     "Enter keypress sent, but text remains in the message box; send NOT confirmed, no automatic retry"
                 )
             cancel.wait(0.1)
+
+
+class QtWindowsComposer(WindowsComposer):
+    def __init__(self, native, editor):
+        super().__init__(native.desktop, native.report, require_capture=native.require_capture)
+        self.editor = editor
+
+    def prepare(self, cancel):
+        self.cancel = cancel
+        self.desktop.activate_target(cancel, require_capture=self.require_capture)
+        self.report("Locating the KakaoTalkUI editor in the selected conversation")
+        self.validate_bounds(self.editor.locate())
+        self.verify()
+        self.editor.action("focus")
+        return self.editor.key
+
+    def verify(self):
+        import pyautogui
+
+        if self.desktop.config.target != self.editor.target:
+            raise AgentError("Selected KakaoTalkUI conversation changed")
+        try:
+            pyautogui.failSafeCheck()
+        except pyautogui.FailSafeException:
+            raise Cancelled("Mouse fail-safe activated") from None
+        self.desktop.validate(require_capture=self.require_capture)
+        self.validate_bounds(self.editor.refresh_bounds())
+        if any(self.desktop.api.GetAsyncKeyState(key) & 0x8000 for key in (16, 17, 18, 91, 92)):
+            raise AgentError("Release keyboard modifiers before sending")
+
+    def focused(self):
+        self.verify()
+        self.editor.action("check")
+        return self.editor.key
+
+    def write(self, handle, text):
+        self.guard(handle)
+        self.editor.action("write", text=text.replace("\r\n", "\n"))
+
+    def read(self, handle):
+        self.guard(handle)
+        return self.editor.action("read")["text"]
+
+    def read_after_send(self, handle):
+        self.verify()
+        return self.editor.action("observe")["text"]
+
+
+class WindowsReplySender(TestReplySender):
+    @contextmanager
+    def composer_session(self):
+        target = self.composer.desktop.config.target
+        if uses_qt_editor(target):
+            with qt_editor_session(target, self.cancel) as editor:
+                yield QtWindowsComposer(self.composer, editor)
+        else:
+            yield self.composer

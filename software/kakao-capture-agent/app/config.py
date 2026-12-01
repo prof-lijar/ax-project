@@ -51,6 +51,8 @@ class Config:
     operations_allow_http: bool = False
     operations_timeout_seconds: int = 555
     bizgo_enabled: bool = False
+    bizgo_installation_test: bool = False
+    bizgo_test_recipients: str = ""
     bizgo_sandbox: bool = True
     bizgo_sender: str = ""
     bizgo_recipient: str = ""
@@ -82,6 +84,7 @@ class Config:
     target: Target | None = None
     selection: Selection | None = None
     agent_chats: list[WatchedChat] = field(default_factory=list)
+    language: str = "ko"
 
     def agent_configs(self):
         """Snapshot each chat without sharing mutable target/geometry state."""
@@ -126,6 +129,8 @@ class Config:
         self.selection = None
 
     def validate(self):
+        if self.language not in ("ko", "en"):
+            raise ValueError("Unsupported interface language")
         if not isinstance(self.agent_chats, list) or len(self.agent_chats) > 3:
             raise ValueError("Select at most three agent chats")
         if self.agent_chats:
@@ -226,6 +231,7 @@ class Config:
         for name in (
             "operations_allow_http",
             "bizgo_enabled",
+            "bizgo_installation_test",
             "bizgo_sandbox",
             "llm_supports_vision",
             "llm_allow_http",

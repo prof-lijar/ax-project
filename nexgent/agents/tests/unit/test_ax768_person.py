@@ -144,10 +144,7 @@ async def test_bottom_up_match_and_verified_highlight(monkeypatch, scenario):
             return
         result = await client.execute(action)
     assert reads[0] == "'AS'!H9:I10"
-    if scenario in {"older", "missing"}:
-        assert reads == ["'AS'!H9:I10", "'AS'!H7:I8"]
-    else:
-        assert len(reads) == 1
+    assert reads == ["'AS'!H9:I10", "'AS'!H7:I8"]
     if scenario == "missing":
         assert result["status"] == "not_found"
         assert not writes

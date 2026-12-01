@@ -12,6 +12,8 @@ from ax_contracts import (
     WardWeeklyMetricSnapshot,
 )
 
+from .sleep import aggregate_sleep_week
+
 
 def calculate_metrics(
     *,
@@ -20,12 +22,17 @@ def calculate_metrics(
     daily_rows: list[dict[str, Any]],
     risk_rows: list[dict[str, Any]],
     dispatch_rows: list[dict[str, Any]],
+    sleep_rows: list[dict[str, Any]] | None = None,
     previous_activity_totals: dict[int, dict[str, float | None]],
 ) -> list[WardWeeklyMetrics]:
     by_period: dict[tuple[int, int], list[dict[str, Any]]] = defaultdict(list)
     for row in daily_rows:
         index = 0 if row["date"] < week_start else 1
         by_period[(int(row["ward_id"]), index)].append(row)
+
+    sleep_by_period = defaultdict(list)
+    for row in sleep_rows or ():
+        sleep_by_period[row["ward_id"], row["night_date"] >= week_start].append(row)
 
     risk = {(int(row["ward_id"]), int(row["period_index"])): row for row in risk_rows}
     dispatch = {
@@ -37,12 +44,14 @@ def calculate_metrics(
             by_period[(ward_id, 0)],
             risk.get((ward_id, 0)),
             dispatch.get((ward_id, 0)),
+            sleep_rows=sleep_by_period[ward_id, False],
             activity_totals=previous_activity_totals.get(ward_id, {}),
         )
         current = _snapshot(
             by_period[(ward_id, 1)],
             risk.get((ward_id, 1)),
             dispatch.get((ward_id, 1)),
+            sleep_rows=sleep_by_period[ward_id, True],
         )
         output.append(
             WardWeeklyMetrics(
@@ -63,6 +72,7 @@ def _snapshot(
     risk: dict[str, Any] | None,
     dispatch: dict[str, Any] | None,
     *,
+    sleep_rows: list[dict[str, Any]],
     activity_totals: dict[str, float | None] | None = None,
 ) -> WardWeeklyMetricSnapshot:
     risk = risk or {}
@@ -70,6 +80,7 @@ def _snapshot(
     environment = _environment_day_counts(rows)
     reception = _device_reception_counts(rows)
     return WardWeeklyMetricSnapshot(
+        sleep=aggregate_sleep_week(sleep_rows),
         covered_days=len({row["date"] for row in rows}),
         daily_summary_count=len(rows),
         device_count=len(

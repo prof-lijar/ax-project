@@ -6,6 +6,8 @@ import json
 import httpx
 import pytest
 from ax_integrations.ansimk_members import AnsimkMembersClient, MembersError
+from subscriber_identity_stub import install_identity_model
+
 from workflows.ax768.member_note import parse_member_note, run_member_note
 
 NOTE = "2026-10-28 [현지관리자 방문] 기기위치조정"
@@ -236,6 +238,7 @@ async def test_search_reads_all_pages_and_rejects_incomplete_results():
 async def test_unique_partial_respects_explicit_conditions(
     monkeypatch, tmp_path, conditions, expected
 ):
+    install_identity_model(monkeypatch)
     _, writes = service(monkeypatch, tmp_path, "partial")
     result = await run_member_note(MESSAGE + conditions)
     assert result["observations"][0]["result"]["status"] == expected
@@ -340,6 +343,12 @@ async def test_append_requires_address_before_any_io():
 async def test_append_matches_name_and_address_together(
     monkeypatch, tmp_path, name, address, writes_expected
 ):
+    install_identity_model(monkeypatch).verdict = "different"
+
+    async def different(reference, addresses, region):
+        return ["different"] * len(addresses)
+
+    monkeypatch.setattr("ax_integrations.address_review.classify_addresses", different)
     _, writes = service(
         monkeypatch, tmp_path, "multiple", expected_notes="기존 기록\n" + NOTE
     )

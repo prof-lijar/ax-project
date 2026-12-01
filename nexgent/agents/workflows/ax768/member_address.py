@@ -1,7 +1,10 @@
-"""Region-bound address equivalence for the resolved member identity."""
+"""Compare subscriber addresses from messages, rosters and member records."""
 
 import re
 import unicodedata
+
+from ax_integrations.address_review import address_matches
+from ax_integrations.road_address import same_road_address
 
 
 def compact(value):
@@ -9,7 +12,7 @@ def compact(value):
 
 
 def member_address_matches(roster_address, member_address, region):
-    """Allow only known administrative prefixes of the resolved roster region."""
+    """Accept equivalent road addresses and the roster region’s standard prefixes."""
     prefixes = {
         "울진": (("경상북도", "경북"), ("울진군",)),
         "영덕": (("경상북도", "경북"), ("영덕군",)),
@@ -31,6 +34,16 @@ def member_address_matches(roster_address, member_address, region):
             )
         return compact(value)
 
-    return bool(canonical(roster_address)) and canonical(roster_address) == canonical(
-        member_address
-    )
+    return (
+        bool(canonical(roster_address))
+        and canonical(roster_address) == canonical(member_address)
+    ) or same_road_address(roster_address, member_address, prefixes[region])
+
+
+async def reviewed_address_matches(reference, stored, region=None):
+    if member_address_matches(reference, stored, region):
+        return True
+    return await address_matches(reference, stored, region)
+
+
+roster_address_matches = reviewed_address_matches

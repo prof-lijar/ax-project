@@ -1,7 +1,6 @@
 """Bounded, cancellable OpenAI-compatible image extraction and test summarization."""
 
 import asyncio
-import base64
 import ipaddress
 import json
 import os
@@ -10,12 +9,23 @@ from urllib.parse import urlsplit
 
 import httpx
 
+from app.api.vision_image import vision_image_url
 from app.models import AgentError, Cancelled
 from app.utils.windows import get_token
 
 
 class ResponseFormatUnsupported(AgentError):
     """The server explicitly rejected the optional structured-output parameter."""
+
+
+class LLMConnectionError(AgentError):
+    """A transport failure or timeout; callers decide whether retrying is safe."""
+
+
+class InvalidCompletion(AgentError):
+    def __init__(self, category):
+        super().__init__("LLM response is malformed or incomplete; nothing sent")
+        self.category = category
 
 
 def validate_llm_url(url, allow_http=False):
@@ -147,12 +157,17 @@ class WorkflowLLM:
                 )
         try:
             choice = json.loads(body)["choices"][0]
+            finish_reason = choice["finish_reason"]
+            if finish_reason == "length":
+                raise InvalidCompletion("LLM output token limit reached")
+            if finish_reason != "stop":
+                raise InvalidCompletion("incomplete LLM completion")
             text = choice["message"]["content"]
-            if choice.get("finish_reason") != "stop" or not isinstance(text, str):
+            if not isinstance(text, str):
                 raise ValueError()
             return text
         except (ValueError, KeyError, IndexError, TypeError):
-            raise AgentError("LLM response is malformed or incomplete; nothing sent") from None
+            raise InvalidCompletion("malformed LLM completion") from None
 
     async def generate(self, png, cancel, progress):
         async with httpx.AsyncClient(
@@ -187,8 +202,7 @@ class WorkflowLLM:
                             {
                                 "type": "image_url",
                                 "image_url": {
-                                    "url": "data:image/png;base64,"
-                                    + base64.b64encode(png).decode("ascii")
+                                    "url": vision_image_url(png)
                                 },
                             },
                         ],
@@ -247,7 +261,7 @@ class WorkflowLLM:
                 check_cancel(cancel)
                 return task.result()
         except (httpx.RequestError, TimeoutError):
-            raise AgentError(
+            raise LLMConnectionError(
                 "LLM connection failed or timed out; nothing sent, no automatic retry"
             ) from None
         finally:

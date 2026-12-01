@@ -13,7 +13,7 @@ from ax_integrations.sheets_lookup import lookup_person, normalize_person_name
 from workflows.ax768.city_search import USER_SHEETS
 from workflows.ax768.request_parser import parse_request
 
-# Verified against the row-4 "단말 IMEI (실데이터)" headers on 2026-11-09.
+# IMEI header is on row 4 in 울진 and 영덕, and row 3 in 광명.
 # The preceding Z/Y/V columns contain S/N, which is not an IMEI.
 IMEI_COLUMNS = {"uljin-users": "AA", "yeongdeok-users": "Z", "gwangmyeon-users": "W"}
 
@@ -71,6 +71,7 @@ async def run_imei_case(message, token_provider):
         "attempts": [],
     }
     current = None
+    selected = None
     try:
         async with asyncio.timeout(150), httpx.AsyncClient(timeout=30) as http:
             for target in USER_SHEETS:
@@ -86,6 +87,8 @@ async def run_imei_case(message, token_provider):
                     name_column=target.name_column,
                     address_column=target.address_column,
                     start_row=target.start_row,
+                    region=target.city.removesuffix("시").removesuffix("군"),
+                    allow_address_correction=bool(parsed["address"]),
                 )
                 receipt["attempts"].append(
                     {
@@ -96,27 +99,34 @@ async def run_imei_case(message, token_provider):
                 )
                 if match["status"] != "found":
                     continue
-                row = match["row"]
-                column = IMEI_COLUMNS[target.alias]
-                receipt.update(
-                    city=target.city,
-                    sheet_alias=target.alias,
-                    spreadsheet_id=target.spreadsheet_id,
-                    sheet_id=target.sheet_id,
-                    sheet_title=match["sheet_title"],
-                    selected_row=row,
-                    query=match["address"],
-                    imei_column=column,
-                    match_count=1,
-                )
-                receipt["imei"] = await read_roster_imei(sheets, target, match)
-                break
-            else:
+                if selected is not None:
+                    raise SheetsError(
+                        "여러 지역 명부에 일치하는 주소가 있습니다. 상세 주소를 확인해 주세요."
+                    )
+                selected = sheets, target, match
+                if not match.get("address_correction"):
+                    break
+            if selected is None:
                 return finished(
                     receipt,
                     "completed",
                     "가입자 명부에서 일치하는 이름을 찾지 못했습니다.",
                 )
+            sheets, target, match = selected
+            receipt.update(
+                city=target.city,
+                sheet_alias=target.alias,
+                spreadsheet_id=target.spreadsheet_id,
+                sheet_id=target.sheet_id,
+                sheet_title=match["sheet_title"],
+                selected_row=match["row"],
+                query=match["address"],
+                imei_column=IMEI_COLUMNS[target.alias],
+                match_count=1,
+            )
+            if match.get("address_correction"):
+                receipt["address_correction"] = match["address_correction"]
+            receipt["imei"] = await read_roster_imei(sheets, target, match)
     except (SheetsError, ValueError, KeyError, TimeoutError) as exc:
         if current and (
             not receipt["attempts"]

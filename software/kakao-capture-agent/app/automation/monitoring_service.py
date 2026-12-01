@@ -9,12 +9,11 @@ from app.api.bizgo_client import BIZGO_SAMPLE, create_bizgo
 from app.automation.device_workflow import DeviceWorkflow
 from app.automation.incoming_workflow import IncomingReplyWorkflow
 from app.automation.multi_chat import MultiChatWorkflow
-from app.automation.reply_service import TestReplySender
 from app.automation.saved_image_workflow import SavedImageWorkflow
 from app.automation.scroll_controller import ScrollController
 from app.automation.test_workflow import OneCycleWorkflow
 from app.automation.unified_workflow import UnifiedWorkflow
-from app.automation.windows_composer import WindowsComposer
+from app.automation.windows_composer import WindowsComposer, WindowsReplySender
 from app.capture.change_detector import ChangeDetector
 from app.capture.screen_capture import encode_png
 from app.models import (
@@ -26,6 +25,7 @@ from app.models import (
     State,
     TargetUnavailable,
 )
+from app.storage.chat_paths import chat_queue_key
 
 
 class MonitoringService(threading.Thread):
@@ -43,10 +43,15 @@ class MonitoringService(threading.Thread):
         preview_chat=lambda _: None,
         image_test_output=lambda _: None,
         image_test_text=lambda _: None,
+        chat_activity=lambda key, message: None,
+        api_response=lambda _: None,
     ):
         super().__init__(name="capture", daemon=False)
         self.desktop, self.capture, self.queue, self.config = desktop, capture, queue, config
         self.status, self.preview, self.activity = status, preview, activity
+        self.chat_activity = chat_activity
+        self.api_response = api_response
+        self.chat_run_keys = []
         self.setup_ready = setup_ready
         self.text_preview, self.preview_chat = text_preview, preview_chat
         self.image_test_output = image_test_output
@@ -67,8 +72,13 @@ class MonitoringService(threading.Thread):
         self.next_capture = self.next_recovery = 0
         self.operator_bottom = False
         self.want_live = False
-        self.reply_sender = TestReplySender(
-            WindowsComposer(desktop, activity), queue.event, self.stop_input
+        self.reply_sender = WindowsReplySender(
+            WindowsComposer(desktop, self.primary_activity), queue.event, self.stop_input
+        )
+        self.manual_reply_sender = WindowsReplySender(
+            WindowsComposer(desktop, self.primary_activity, require_capture=False),
+            queue.event,
+            self.stop_input,
         )
         self.test_workflow = OneCycleWorkflow(
             desktop,
@@ -99,9 +109,10 @@ class MonitoringService(threading.Thread):
             self.reply_sender,
             self.stop_input,
             preview,
-            lambda message: self.transition(State.INITIALIZING, message),
+            self.primary_progress,
             text_preview=text_preview,
-            activity=activity,
+            activity=self.primary_activity,
+            api_response=api_response,
         )
         self.general_auto_catch = self.auto_catch
         self.saved_image_workflow = SavedImageWorkflow(
@@ -112,6 +123,7 @@ class MonitoringService(threading.Thread):
             self.stop_input,
             lambda message: self.transition(State.INITIALIZING, message),
             image_test_text,
+            api_response=api_response,
         )
         self.device_workflow = DeviceWorkflow(
             desktop,
@@ -121,10 +133,21 @@ class MonitoringService(threading.Thread):
             self.reply_sender,
             self.stop_input,
             preview,
-            lambda message: self.transition(State.INITIALIZING, message),
+            self.primary_progress,
             text_preview=text_preview,
-            activity=activity,
+            activity=self.primary_activity,
+            api_response=api_response,
         )
+
+    def primary_activity(self, message):
+        if self.config.target is not None:
+            self.chat_activity(chat_queue_key(self.config), message)
+        self.activity(message)
+
+    def primary_progress(self, message):
+        if self.config.target is not None:
+            self.chat_activity(chat_queue_key(self.config), message)
+        self.transition(State.INITIALIZING, message)
 
     def transition(self, state, reason=""):
         if state != self.state and state not in TRANSITIONS[self.state]:
@@ -132,6 +155,11 @@ class MonitoringService(threading.Thread):
         self.state, self.reason = state, reason
         self.status(state.value, reason)
         self.activity(state.value + (": " + reason if reason else ""))
+        if state in {State.STOPPED, State.PAUSED}:
+            for key in self.chat_run_keys:
+                self.chat_activity(key, state.value + (": " + reason if reason else ""))
+            if state == State.STOPPED:
+                self.chat_run_keys = []
         try:
             self.queue.event("state", state.value + ": " + reason)
         except Exception:
@@ -332,6 +360,11 @@ class MonitoringService(threading.Thread):
                 self.auto_catch = self.general_auto_catch
             self.want_live = self.recoverable = False
             self.stop_input.clear()
+            self.chat_run_keys = [
+                chat_queue_key(chat)
+                for chat in self.config.agent_configs()
+                if chat.target is not None
+            ]
             self.transition(
                 State.INITIALIZING,
                 "Starting 기기위치조정/전원연결"
@@ -350,7 +383,7 @@ class MonitoringService(threading.Thread):
                     State.AUTO_CATCHING,
                     f"Watching {len(self.config.agent_chats)} chats in rotation; Stop ends all chats"
                     if isinstance(self.auto_catch, MultiChatWorkflow)
-                    else "Watching display changes; captures queue for text extraction, LLM processing, and reply; Stop ends Run Agent (auto)",
+                    else "Watching for incoming action keywords; matching requests are queued for processing",
                 )
             except Exception:
                 self.stop_input.set()
@@ -387,13 +420,11 @@ class MonitoringService(threading.Thread):
                     client = create_bizgo(self.config, self.queue.event, force=True)
                     message = client.prepare(BIZGO_SAMPLE, str(uuid4()))
                     result = client.send(message, self.stop_input)
+                elif command == "send_test":
+                    result = self.manual_reply_sender.send(self.config.test_reply_text)
                 else:
                     self.prepare_chat()
-                    result = (
-                        self.test_workflow.run()
-                        if command == "test_workflow"
-                        else self.reply_sender.send(self.config.test_reply_text)
-                    )
+                    result = self.test_workflow.run()
                 self.transition(State.STOPPED, result)
             finally:
                 self.stop_input.set()
@@ -444,6 +475,8 @@ class MonitoringService(threading.Thread):
             self.activity,
             mode,
             preview_chat=self.preview_chat,
+            chat_activity=self.chat_activity,
+            api_response=self.api_response,
         )
 
     def review_scopes(self):
@@ -516,6 +549,10 @@ class MonitoringService(threading.Thread):
                 self.auto_catch.waiting_reason
                 or f"Watching for incoming text; {self.auto_catch.reply_count} replies submitted",
             )
+        elif self.auto_catch.waiting_reason != self.reason:
+            # Refresh screening/queue progress without adding a log entry every poll.
+            self.reason = self.auto_catch.waiting_reason
+            self.status(State.AUTO_CATCHING.value, self.reason)
 
     def try_recover_auto_focus(self):
         self.next_recovery = time.monotonic() + 2

@@ -6,6 +6,7 @@ import os
 import re
 import shutil
 import time
+from uuid import uuid4
 
 from app.models import AgentError, StorageFull
 from app.storage.chat_paths import capture_directories, chat_directory
@@ -18,6 +19,7 @@ class CaptureReviewRequired(AgentError):
 
 class ImageReplyQueue(TextQueue):
     table = "image_reply_queue"
+    claim_order = "coalesce(parent_capture_id, id), id"
     # Review is a side queue, never an eligible job or an ordering barrier.
     active_statuses = ("pending", "processing", "sending")
     # Reanalyzing the same immutable screenshots indefinitely cannot unblock FIFO.
@@ -27,6 +29,12 @@ class ImageReplyQueue(TextQueue):
         self.images = storage.images / "auto_catch"
         self.images.mkdir(parents=True, exist_ok=True)
         super().__init__(storage)
+        with storage.lock, storage.connect() as db:
+            columns = db.execute("PRAGMA table_info(image_reply_queue)").fetchall()
+            if not any(column["name"] == "parent_capture_id" for column in columns):
+                db.execute("ALTER TABLE image_reply_queue ADD COLUMN parent_capture_id INTEGER")
+            if not any(column["name"] == "incoming" for column in columns):
+                db.execute("ALTER TABLE image_reply_queue ADD COLUMN incoming TEXT")
         self.maintain()
 
     def paths(self, payload):
@@ -40,8 +48,9 @@ class ImageReplyQueue(TextQueue):
         except (ValueError, KeyError, TypeError):
             raise AgentError("Queued screenshot metadata is invalid; review required") from None
 
-    def enqueue_pair(self, chat_key, before, after, *, mode="changes", folder=None):
-        if mode not in ("changes", "latest"):
+    def enqueue_pair(self, chat_key, before, after, *, mode="changes", folder=None, fresh_start=False,
+                     incoming=None, captured_at=None):
+        if mode not in ("changes", "latest") or (fresh_start and mode != "latest"):
             raise ValueError("Unsupported screenshot analysis mode")
         hashes = [hashlib.sha256(png).hexdigest() for png in (before, after)]
         payload = dict(zip(("before", "after"), hashes))
@@ -52,19 +61,20 @@ class ImageReplyQueue(TextQueue):
         if folder is not None:
             payload["folder"] = folder
         text = json.dumps(payload)
-        with self.storage.lock:
-            with self.storage.connect() as db:
-                if mode == "latest":
-                    previous = db.execute(
-                        f"SELECT job_id,text FROM {self.table} WHERE chat_key=? AND text IN (?,?) ORDER BY id DESC LIMIT 1",
-                        (chat_key, text, legacy_text),
-                    ).fetchone()
-                    if previous:
-                        return previous["job_id"], self.paths(previous["text"])[1]
-                count = db.execute(
-                    f"SELECT count(*) FROM {self.table} WHERE status IN ({self.status_placeholders})",
-                    self.active_statuses,
-                ).fetchone()[0]
+        with self.storage.lock, self.storage.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if mode == "latest" and not fresh_start:
+                previous = db.execute(
+                    f"SELECT job_id,text FROM {self.table} WHERE chat_key=? AND text IN (?,?) ORDER BY id DESC LIMIT 1",
+                    (chat_key, text, legacy_text),
+                ).fetchone()
+                if previous:
+                    return previous["job_id"], self.paths(previous["text"])[1]
+            count = db.execute(
+                f"SELECT count(DISTINCT coalesce(parent_capture_id,id)) FROM {self.table} "
+                f"WHERE status IN ({self.status_placeholders})",
+                self.active_statuses,
+            ).fetchone()[0]
             if count >= 1000:
                 raise StorageFull(
                     "Run Agent (auto) has 1000 unfinished captures; collection stopped; queue retained"
@@ -98,18 +108,39 @@ class ImageReplyQueue(TextQueue):
                     temporary.unlink(missing_ok=True)
             # Commit the pair before advancing the capture baseline. Unknown commit
             # outcomes leave PNGs available for review rather than deleting them.
-            job_id = super().enqueue(chat_key, text)
+            job_id = str(uuid4())
+            db.execute(
+                f"INSERT INTO {self.table}(job_id,chat_key,text,status,created_at,incoming) "
+                "VALUES(?,?,?,'pending',?,?)",
+                (job_id, chat_key, text, time.time() if captured_at is None else captured_at,
+                 json.dumps(incoming, ensure_ascii=False) if incoming is not None else None),
+            )
             return job_id, directory / (hashes[1] + ".png")
+
+    def reset_for_run(self, chat_key):
+        with self.storage.lock, self.storage.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            discarded = db.execute(
+                f"UPDATE {self.table} SET status='ignored' "
+                "WHERE chat_key=? AND status IN ('pending','processing')", (chat_key,)
+            ).rowcount
+            db.execute(
+                f"UPDATE {self.table} SET status='archived_review' "
+                "WHERE chat_key=? AND status IN ('sending','review')",
+                (chat_key,),
+            )
+            return discarded
+
+    @staticmethod
+    def read_image(path):
+        png = path.read_bytes()
+        if hashlib.sha256(png).hexdigest() != path.stem:
+            raise ValueError("Capture checksum mismatch")
+        return png
 
     def load_images(self, job):
         try:
-            result = []
-            for path in self.paths(job["text"]):
-                png = path.read_bytes()
-                if hashlib.sha256(png).hexdigest() != path.stem:
-                    raise ValueError()
-                result.append(png)
-            return result
+            return [self.read_image(path) for path in self.paths(job["text"])]
         except (OSError, ValueError, AgentError):
             self.finish(job["job_id"], "review")
             raise CaptureReviewRequired(

@@ -1,7 +1,9 @@
 """Durable per-capture plan and external-action receipts, independent of reply delivery."""
 
 import json
-import unicodedata
+from uuid import uuid4
+
+from app.models import Cancelled
 
 
 class OperationJournal:
@@ -38,28 +40,100 @@ class OperationJournal:
                 (json.dumps(payload, ensure_ascii=False), key),
             )
 
-    def previously_attempted(self, chat_key, request, job_id):
-        """Startup must not rerun a visible request with an existing API claim.
+    def start_execution(self, key, job_id, request, *, original_request=None):
+        return self.claim(key, job_id, {
+            "job_id": job_id, "request": request, "api_response_id": None,
+            "original_request": original_request if original_request is not None else request.get("message"),
+            "status": "uncertain", "completed": False,
+            "outgoing_text": None, "send_outcome": "not_attempted",
+        })
 
-        Scope to the same chat/destination and retained captures. Ordinary new
-        message events remain eligible, even when their text repeats.
-        """
-        def signature(value):
-            return tuple(
-                "".join(unicodedata.normalize("NFKC", value[key]).split())
-                for key in ("message", "action", "name", "address")
+    def finish_execution(self, key, result):
+        attempt = self.get(key)
+        body = result.get("api_response") or {}
+        self.complete(key, {**attempt, **result, "api_response_id": body.get("id")})
+
+    def record_outgoing(self, job_id, text, execution_keys, outcome="ready"):
+        with self.storage.lock, self.storage.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            # Link only this execution's replies, excluding attempted operations
+            # skipped when a multi-request job resumes.
+            db.execute(
+                "INSERT INTO operation_journal(key,job_id,payload) VALUES(?,?,?) "
+                "ON CONFLICT(key) DO UPDATE SET payload=excluded.payload",
+                (job_id + ":delivery", job_id, json.dumps(execution_keys)),
             )
+            self._record_send(db, job_id, execution_keys, outcome, text, None)
 
-        with self.storage.connect() as db:
-            rows = db.execute(
-                "SELECT a.payload FROM operation_journal a "
-                "JOIN operation_journal r ON r.key=substr(a.key,1,length(a.key)-9)||':api' "
-                "JOIN image_reply_queue q ON q.job_id=a.job_id "
-                "WHERE a.key LIKE '%:analysis' AND q.chat_key=? AND a.job_id<>?",
-                (chat_key, job_id),
-            ).fetchall()
-        for row in rows:
-            previous = json.loads(row["payload"]).get("request")
-            if previous and signature(previous) == signature(request):
-                return True
-        return False
+    def record_send(self, job_id, outcome, *, outgoing_text=None, observation=None):
+        """Update audit records only; retained text is never a delivery source."""
+        with self.storage.lock, self.storage.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            delivery = db.execute("SELECT payload FROM operation_journal WHERE key=?",
+                                  (job_id + ":delivery",)).fetchone()
+            if delivery:
+                self._record_send(db, job_id, json.loads(delivery["payload"]), outcome,
+                                  outgoing_text, observation)
+
+    @staticmethod
+    def _record_send(db, job_id, execution_keys, outcome, outgoing_text, observation):
+        for key in execution_keys:
+            row = db.execute("SELECT payload FROM operation_journal WHERE key=? AND job_id=?",
+                             (key, job_id)).fetchone()
+            if row is None:
+                continue
+            payload = json.loads(row["payload"])
+            payload["send_outcome"] = outcome
+            if outgoing_text is not None:
+                payload["outgoing_text"] = outgoing_text
+            if observation is not None:
+                payload["send_observation"] = observation
+            db.execute("UPDATE operation_journal SET payload=? WHERE key=?",
+                       (json.dumps(payload, ensure_ascii=False), key))
+
+    def queue_requests(self, job_id, plan):
+        """Commit one job per request before the first external action, in capture order."""
+        with self.storage.lock, self.storage.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            capture = db.execute(
+                "SELECT * FROM image_reply_queue WHERE job_id=? AND status='processing'", (job_id,)
+            ).fetchone()
+            if capture is None:
+                raise Cancelled("Capture is no longer being processed")
+            if db.execute("SELECT 1 FROM operation_journal WHERE key=?", (job_id + ":plan",)).fetchone():
+                return
+            for index, request in enumerate(plan):
+                task_id = job_id
+                if index:
+                    task_id = str(uuid4())
+                    db.execute(
+                        "INSERT INTO image_reply_queue(job_id,chat_key,text,status,created_at,parent_capture_id) "
+                        "VALUES(?,?,?,'pending',?,?)",
+                        (task_id, capture["chat_key"], capture["text"], capture["created_at"], capture["id"]),
+                    )
+                    db.execute(
+                        "INSERT INTO operation_journal(key,job_id,payload) "
+                        "SELECT ?,?,payload FROM operation_journal WHERE key=?",
+                        (task_id + ":sms-routing", task_id, job_id + ":sms-routing"),
+                    )
+                db.execute(
+                    "INSERT INTO operation_journal(key,job_id,payload) VALUES(?,?,?)",
+                    (task_id + ":plan", task_id, json.dumps([request], ensure_ascii=False)),
+                )
+
+    def reopen_skipped_image(self, job_id, result_key, saved):
+        """Reclassify a legacy negative image test only if it never claimed an API call."""
+        with self.storage.lock, self.storage.connect() as db:
+            db.execute("BEGIN IMMEDIATE")
+            if db.execute(
+                "SELECT 1 FROM operation_journal WHERE job_id=? AND key LIKE '%:api'", (job_id,)
+            ).fetchone():
+                return False
+            row = db.execute(
+                "SELECT payload FROM operation_journal WHERE key=? AND job_id=?", (result_key, job_id)
+            ).fetchone()
+            if (json.loads(row[0]) if row else None) != saved:
+                return False
+            db.execute("DELETE FROM operation_journal WHERE job_id=?", (job_id,))
+            db.execute("UPDATE image_reply_queue SET status='pending' WHERE job_id=?", (job_id,))
+            return True

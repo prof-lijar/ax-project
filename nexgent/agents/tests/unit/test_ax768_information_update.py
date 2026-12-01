@@ -16,6 +16,7 @@ from workflows.ax768.information_sheets import (
     AS_LAYOUT,
     LAYOUTS,
     Table,
+    matching_roster_rows,
     resolve_roster,
     roster_changes,
     select_as,
@@ -67,28 +68,31 @@ def test_grounding_preserves_zero_and_separates_numbers():
         plan(birthday="381332")
 
 
-def test_roster_ambiguity_never_updates_all_and_as_fallback_disambiguates():
+@pytest.mark.asyncio
+async def test_roster_ambiguity_never_updates_all_and_as_fallback_disambiguates():
     p = plan(address="")
     a, b = person(), person(7, "010-0000-2222", "다른길 5")
     with pytest.raises(ValueError):
-        resolve_roster(p, [a, b], [])
-    assert resolve_roster(p, [a, b], [person(10)]) == a
+        await resolve_roster(p, [a, b], [])
+    assert await resolve_roster(p, [a, b], [person(10)]) == a
     with pytest.raises(ValueError):
-        resolve_roster(p, [a, a], [person(10)])
+        await resolve_roster(p, [a, a], [person(10)])
     # Even if the AS matches, an explicit conflicting current number cannot be ignored.
     with pytest.raises(ValueError):
-        resolve_roster(plan(current_phone="010-0000-9999"), [a], [person(10)])
+        p = plan(current_phone="010-0000-9999")
+        await resolve_roster(p, await matching_roster_rows(p, [a]), [person(10)])
 
 
-def test_as_same_name_and_current_phone_all_rows_only():
+@pytest.mark.asyncio
+async def test_as_same_name_and_current_phone_all_rows_only():
     a = person()
     rows = [person(8), person(9), person(10, "010-0000-3333")]
-    assert [r["row"] for r in select_as(rows, a)] == [8, 9]
-    assert select_as([], a) == []
+    assert [r["row"] for r in await select_as(rows, a)] == [8, 9]
+    assert await select_as([], a) == []
     with pytest.raises(ValueError):
-        select_as([person(8, ""), person(9, "")], a)
+        await select_as([person(8, ""), person(9, "")], a)
     with pytest.raises(ValueError):
-        select_as([person(8, "010-0000-3333")], a)
+        await select_as([person(8, "010-0000-3333")], a)
 
 
 def before_roster(region="영덕"):
@@ -170,7 +174,7 @@ class FakeTable:
     async def check_headers(self):
         pass
 
-    async def find(self, name, information_only=False):
+    async def find(self, name, information_only=False, *, include_test_prefix=False):
         return deepcopy(self.rows)
 
     async def snapshot(self, row, cols):
@@ -361,8 +365,9 @@ async def test_table_write_checks_readback_and_exact_updatecells_mask():
         )
 
 
-def test_same_name_as_for_other_subscriber_is_skipped():
-    assert select_as([person(10, "010-0000-9999", "다른길 12")], person()) == []
+@pytest.mark.asyncio
+async def test_same_name_as_for_other_subscriber_is_skipped():
+    assert await select_as([person(10, "010-0000-9999", "다른길 12")], person()) == []
 
 
 @pytest.mark.asyncio
@@ -564,7 +569,9 @@ def test_roster_error_does_not_expose_raw_validation_input():
 def test_member_address_only_normalizes_known_region_prefixes(
     roster, master, region, expected
 ):
-    assert flow.member_address_matches(roster, master, region) is expected
+    from workflows.ax768.member_address import member_address_matches
+
+    assert member_address_matches(roster, master, region) is expected
 
 
 @pytest.mark.asyncio
@@ -629,7 +636,8 @@ async def test_member_address_drift_before_save_still_blocks(monkeypatch):
     assert "가입자 재확인" in result["response"] and "변경" in result["response"]
 
 
-def test_conflicting_member_address_reports_candidate_without_phone_override():
+@pytest.mark.asyncio
+async def test_conflicting_member_address_reports_candidate_without_phone_override():
     selected = {
         "name": "김하늘",
         "address": "축산면 테스트길 8-2",
@@ -642,7 +650,7 @@ def test_conflicting_member_address_reports_candidate_without_phone_override():
         "mobile": "010-0000-1111",
     }
     with pytest.raises(ValueError) as caught:
-        flow.resolve_information_member([candidate], selected, "영덕")
+        await flow.resolve_information_member([candidate], selected, "영덕")
     assert "ID 12" in str(caught.value)
     assert selected["address"] in str(caught.value) and candidate["address"] in str(
         caught.value
@@ -663,9 +671,12 @@ def test_conflicting_member_address_reports_candidate_without_phone_override():
         ),
     ],
 )
-def test_missing_and_unmatched_member_candidates_are_distinct(candidates, expected):
+@pytest.mark.asyncio
+async def test_missing_and_unmatched_member_candidates_are_distinct(
+    candidates, expected
+):
     with pytest.raises(ValueError, match=expected):
-        flow.resolve_information_member(candidates, person(), "영덕")
+        await flow.resolve_information_member(candidates, person(), "영덕")
 
 
 @pytest.mark.asyncio
@@ -686,3 +697,122 @@ async def test_address_conflict_does_not_rewrite_notes_or_erase_sheet_success(
         and result["receipts"]["as_update"]["verified"]
     )
     assert [s[0] for s in log] == ["roster", "AS"]
+
+
+@pytest.fixture
+def kakao(monkeypatch, tmp_path):
+    monkeypatch.setenv("AX768_ANSIMK_SESSION_FILE", str(tmp_path / "session"))
+    log, roster, _cases, member = setup(monkeypatch, as_rows=[])
+    roster.values["F3"] = "성별"
+    member.row["mobile"] = person()["phone"]
+    guardians = {}
+
+    async def search_guardians(mobile):
+        return [
+            g
+            for g in guardians.values()
+            if flow.phone(g["mobile"]) == flow.phone(mobile)
+        ]
+
+    async def guardian(gid):
+        return deepcopy(guardians[gid])
+
+    async def create(name, mobile):
+        log.append(("create", name))
+        guardians[91] = {"id": 91, "full_name": name, "mobile": mobile, "wards": []}
+
+    async def link(gid, mid, relation):
+        log.append(("link", mid))
+        guardians[gid]["wards"].append({"id": mid, "relation": relation})
+
+    member.search_guardians = search_guardians
+    member.guardian = guardian
+    member.create_guardian = create
+    member.link_guardian = link
+
+    async def invoke(message):
+        return await flow.graph.ainvoke(
+            {
+                "source": "kakao",
+                "kakao_version": "1",
+                "information_version": "2",
+                "message": message,
+            }
+        )
+
+    return invoke, log, roster, member, guardians
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("command", "cell", "value"),
+    [
+        ("정보수정/연락처/김하늘/테스트길 10/01000003333", "O6", "01000003333"),
+        ("정보수정/김하늘/테스트길 10/01000003333", "O6", "01000003333"),
+        ("정보수정/생년월일/김하늘/테스트길 10/96.06.26", "E6", "960626"),
+        ("정보수정/이름/김하늘/테스트길 10/김바다", "C6", "김바다"),
+        ("정보수정/성별/김하늘/테스트길 10/남성", "F6", "남"),
+        ("정보수정/주소/김하늘/가상로8길60", "H6", "가상로8길60"),
+        ("보호자 수정/테스트길 10/김하늘/김보호/01000005555/언니", "R6", "01000005555"),
+    ],
+)
+async def test_kakao_information_command(kakao, command, cell, value):
+    invoke, log, roster, _, _ = kakao
+    roster.values.update(Q6="김보호", R6="01000004444", S6="딸")
+    result = await invoke(command)
+    assert result["status"] == "completed", result["response"]
+    assert roster.values[cell] == value
+    assert result["subscriber_name"] == result["addressee"] == "김하늘"
+    assert all(value["verified"] for value in result["receipts"].values())
+    assert [event for event, _ in log] == ["roster", "member"]
+    assert not result["sms"]["should_send"]
+
+
+@pytest.mark.asyncio
+async def test_kakao_guardian_add_checks_master_before_returning_guide(kakao):
+    invoke, log, _, _, guardians = kakao
+    command = "보호자 추가/테스트길 10/김하늘/김보호/010-0000-5555/언니"
+    result = await invoke(command)
+    assert result["status"] == "completed", result["response"]
+    assert guardians[91]["wards"] == [{"id": 12, "relation": "언니"}]
+    assert [event for event, _ in log] == ["roster", "create", "link", "member"]
+    assert result["sms"]["recipients"] == ["01000005555"]
+    assert "1111" in result["sms"]["text"] and "김○늘" in result["sms"]["text"]
+    log.clear()
+    replay = await invoke(command)
+    assert (
+        replay["status"] == "completed" and not replay["sms"]["should_send"] and not log
+    )
+
+
+@pytest.mark.asyncio
+async def test_kakao_unverified_guardian_link_withholds_sms(kakao):
+    invoke, log, _, member, _ = kakao
+
+    async def missing_link(*args):
+        pass
+
+    member.link_guardian = missing_link
+    result = await invoke("보호자 추가/테스트길 10/김하늘/김보호/01000005555/언니")
+    assert result["status"] == "failed" and not result["sms"]["should_send"]
+    assert result["receipts"]["member_note"]["status"] == "unknown"
+    assert "member" not in [event for event, _ in log]
+
+
+@pytest.mark.asyncio
+async def test_kakao_unqualified_address_change_rejects_same_name_in_two_regions(
+    kakao, monkeypatch
+):
+    invoke, log, roster, _, _ = kakao
+    cases = FakeTable(AS_LAYOUT, [], {}, log)
+    monkeypatch.setattr(flow, "tables", lambda http, region: (roster, cases))
+    result = await invoke("정보수정/주소/김하늘/가상길 35")
+    assert result["status"] == "blocked" and not log
+
+
+@pytest.mark.asyncio
+async def test_kakao_guardian_modification_requires_one_matching_name(kakao):
+    invoke, log, roster, _, _ = kakao
+    roster.values.update(Q6="김보호", T6="김보호")
+    result = await invoke("보호자 수정/테스트길 10/김하늘/김보호/01000005555/언니")
+    assert result["status"] == "blocked" and not log

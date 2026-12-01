@@ -1,10 +1,56 @@
 # Documentation map
 
+- [AX768 Google Sheets read timeout](ax768-google-sheets-read-timeout.md): 60-second read allowance, preserved mutation limits, verification and activation.
+
+- [AX768 LLM subscriber identity review](ax768-subscriber-identity-review.md) covers model-decided name variants, removal of collection suffix rules, shared workflow integration, identity evidence and the reported loss-to-collection case.
+
+- [AX768 LLM address typo correction](ax768-llm-address-typo-correction.md): shared subscriber-address workflow review, grounded same-name road candidates, canonical handoffs, API correction evidence, tests and activation.
+  [Stable loss address routing](ax768-llm-address-typo-correction.md#stable-routing-for-loss-address-checks-2026-11-27) keeps different road spellings out of generic equivalence so they reach the name-grounded typo reviewer, with repeated-request regressions.
+
+- [AX768 desktop response contract](ax768-desktop-response-contract.md): shared response formatting, receipt-gated success, structured failures, desktop parser checks and backend activation.
+
+- [AX768 address decisions](ax768-unified-kakaotalk-api.md#address-decisions) covers LLM comparison, abbreviated apartment addresses, ambiguity and deployment.
+
+- [Kakao worksheet commands, 2026-11-25](ax768-unified-kakaotalk-api.md#kakao-worksheet-commands-2026-11-25) covers all nine reply formats, signal holds, failure summaries and guardian messaging.
+
+- [AX768 기기분실](ax768-device-loss.md) covers the regional loss records, master rename, model-generated issue summaries in Kakao replies and recovery.
+  Missing Kakao receipt dates default to today in Asia/Seoul; explicit historical dates remain supported.
+
+- [AX768 regional roster and AS targets](ax768-information-update-workflow.md#regional-roster-and-as-targets) lists the shared 울진 roster used by case 2.2 and the regional workflows, with their tabs and first data rows.
+
+- [AX768 가입자신규설치](ax768-new-installation.md) covers consent OCR, authenticated master-page parcel and postal-code lookup, regional inventory and roster history, gender recorded as 남/여 in all regional rosters, master subscriber registration, device selection by S/N, home installation, guardian linking, signal checks and retry timing, ordered Kakao items and frontend SMS outcomes.
+  [Map-derived region and address](ax768-new-installation.md#map-derived-region-and-address-2026-11-30) types the supplied address into Kakao Map, infers a missing municipality from a unique result and applies rule 16's regional formatting before registration.
+  Inputs accept a four-digit S/N suffix resolved uniquely to the inventory's full serial, and subscriber/guardian phones with or without hyphens.
+  [Input serial zero-padding](ax768-new-installation.md#input-serial-zero-padding-2026-11-30) normalizes one-to-eight-digit input before exact inventory lookup.
+  [Master and signal serial padding](ax768-new-installation.md#master-and-signal-serial-padding-2026-11-30) compares both serials at eight digits and searches padded and unpadded master records.
+  [Formula-backed roster devices](ax768-new-installation.md#formula-backed-roster-devices-2026-11-30) preserves S/N and IMEI lookup formulas and verifies their results after inventory updates, before master registration or SMS.
+  [Roster response size](ax768-new-installation.md#roster-response-size-2026-11-30) splits oversized empty-row reads while retaining full-row checks.
+  [Update-log item 16](ax768-new-installation.md#address-search-before-insertion-item-16-2026-11-30) adds Kakao Maps browser lookup before insertion, verified 읍/면/동, regional address formatting and separate master unit details.
+
+- [AX768 fault confirmation](ax768-fault-confirmation.md) covers serial matching, fault categories, register writes and activation.
+
+- [AX768 installation confirmation](ax768-installation-confirmation.md) covers the read-only regional roster lookup, result states and activation.
+
+- [AX768 device replacement](ax768-device-replacement.md) covers regional records, the IMEI-based signal check, old/new inventory transfer, master installation, recovery and activation. The November 30 corrections remove the sender requirement, use the old device’s E installer for replacement ownership, and permit an inventory subscriber-name difference when S/N and IMEI match the roster. The [guardian correction](ax768-device-replacement.md#roster-guardian-precedence-2026-11-30) uses roster contact details when old inventory data conflicts.
+
+- [AX768 device collection](ax768-device-collection.md) covers the order-independent No. 6 commands, subscriber and device lookup, regional sheet targets, verified master service termination, tests and activation. The November 27 corrections preserve the installer from E, clear E–K across regions, remove the unsupported fault-column requirement, and skip guardian operations for an explicitly empty guardian list.
+  Master updates use `가입자명_회수완료` and the dated visit/reason/S/N note while preserving existing history.
+  Master device checks also accept leading-zero S/N padding (`2208` = `00002208`), while retaining device ID and IMEI verification.
+  [Shared guardians](ax768-device-collection.md#shared-guardian-handling-2026-11-27) no longer block collection: unlink only the target subscriber and retain the guardian account while other subscribers remain linked.
+  [Multiple guardians](ax768-device-collection.md#multiple-guardian-collection-2026-11-30) are processed individually by ID, with remaining-link checks and bounded partial-progress receipts.
+  [Missing roster S/N](ax768-device-collection.md#master-serial-fallback-2026-11-30) is resolved from a name/address-matched master device, with inventory validation and no roster backfill.
+  [Roster column completion](ax768-device-collection.md#missing-roster-columns-and-receipt-dates-2026-11-30) adds regional recovery/date fields, installation-count branches and capture-date transport.
+  [Formula identity readback](ax768-device-collection.md#formula-identity-readback-2026-11-30) handles device lookup recalculation with bounded reads, preserved formula/identity checks and cell-specific failure reasons.
+
+- [Weekly reporter sleep patterns](ansimk-weekly-reporter-implementation.md#weekly-sleep-patterns-2026-11-23) covers the nightly source, grading, JSON cards and summary.
+
 - [AX768 agent-interpreted structured requests](ax768-structured-capture-requests.md): semantic action decisions, full registered names, grounded API fields, tests and activation.
 
-- [AX768 unified KakaoTalk API](ax768-unified-kakaotalk-api.md): action dispatch, server-owned replies, auto-run capture integration, validation and activation.
+- [AX768 unified KakaoTalk API](ax768-unified-kakaotalk-api.md): action dispatch, shared subscriber road-address matching, server-owned replies, auto-run capture integration, validation and activation.
 
 - [Device workflow first-line notes and address matching](device-workflow-first-line-notes-and-address-matching.md): 일반 사항 newest-first history, known region-prefix equivalence, receipt validation, tests and activation.
+
+- [Location-change master notes after an AS error](device-workflow-first-line-notes-and-address-matching.md) covers partial outcomes, visit text and readback.
 
 - [Device workflow appended general notes](device-workflow-append-general-notes.md): Name/address matching, preserved history, duplicate prevention, desktop compatibility gate, tests and activation.
 

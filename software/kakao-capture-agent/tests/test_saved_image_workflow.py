@@ -35,7 +35,7 @@ def image_test(config, queue, frame, monkeypatch):
     )
     config.operations_url, config.operations_username = "https://nexgent.test", "admin"
     config.bizgo_enabled = True  # This test must never enter the SMS path.
-    state = SimpleNamespace(kind="incoming", actionable=True, cancel_at=None, api_result=None)
+    state = SimpleNamespace(kind="incoming", message=MESSAGE, actionable=True, cancel_at=None, api_result=None)
     llm_calls, api_calls, output, extracted, progress = [], [], [], [], []
 
     def forbidden(*args, **kwargs):
@@ -70,7 +70,8 @@ def image_test(config, queue, frame, monkeypatch):
             assert len([part for part in user if part["type"] == "image_url"]) == 1
             if state.cancel_at == "extraction":
                 service.command("stop")
-            content = {"kind": state.kind, "text": MESSAGE, "sender": "Tester", "is_ai": False}
+            text = state.message if state.actionable else "안녕하세요"
+            content = {"kind": state.kind, "text": text, "sender": "Tester", "is_ai": False}
         else:
             source = json.loads(user)
             content = (
@@ -109,11 +110,13 @@ def image_test(config, queue, frame, monkeypatch):
             service.command("stop")
         return httpx.Response(
             200,
-            json=state.api_result or {
+            json=state.api_result
+            or {
                 **receipt(),
                 "api_version": "1",
                 "verified": True,
                 "response": RESPONSE,
+                "kakao-reply": RESPONSE,
             },
         )
 
@@ -193,13 +196,9 @@ def test_image_test_uses_unified_api_and_only_displays_exact_response(image_test
             "workflow_id": "device_adjustment_power",
             "message": MESSAGE,
             "confirmed_name": None,
-            "action": "기기위치조정",
-            "action_text": "위치조정",
-            "name": "이영희",
-            "address": "광명시 OO동 OO로 56",
         }
     ]
-    assert len(t.llm_calls) == 3  # Latest-message extraction, source split, grounded action.
+    assert len(t.llm_calls) == 1  # Only the screenshot needs a model call for a complete command.
     assert t.service.state == State.STOPPED and t.service.stop_input.is_set()
     assert t.config.target is None and t.config.selection is None
     with t.queue.connect() as db:
@@ -209,7 +208,7 @@ def test_image_test_uses_unified_api_and_only_displays_exact_response(image_test
     assert t.queue.claim(t.config.api_url) is None  # No ordinary image upload either.
 
 
-def test_missing_roster_reply_is_displayed_unchanged_and_cached(image_test):
+def test_missing_roster_reply_is_displayed_once(image_test):
     t = image_test
     response = (
         "[자동 확인]\n이영희님 신규설치 기기신호가 아직 확인되지 않습니다.\n"
@@ -221,17 +220,23 @@ def test_missing_roster_reply_is_displayed_unchanged_and_cached(image_test):
         "status": "not_found",
         "verified": False,
         "response": response,
+        "kakao-reply": response,
+        "id": "missing-roster-run", "ok": False,
+        "issues": [{"code": "NOT_FOUND", "stage": "roster", "message": "대상자 없음", "next_action": "주소 확인"}],
+        "sms": {"should_send": False, "recipients": [], "title": "", "text": ""},
         "roster": {"status": "not_found"},
         "signal": {"status": "skipped"},
         "as_lookup": {"status": "skipped"},
         "as_update": {"status": "skipped", "verified": False},
         "member_note": None,
     }
-    for _ in range(2):
-        t.service.dispatch(("image_test", t.png))
-    assert t.output == [response, response]
-    assert len(t.api_calls) == 1
+    t.service.dispatch(("image_test", t.png))
     assert t.service.state == State.STOPPED
+    with pytest.raises(AgentError, match="already processed"):
+        t.service.dispatch(("image_test", t.png))
+    assert t.output[0] == response
+    assert "already processed" in t.output[1]
+    assert len(t.api_calls) == 1
 
 
 @pytest.mark.parametrize("kind", ["outgoing", "none", "uncertain"])
@@ -252,10 +257,38 @@ def test_unsupported_incoming_message_displays_no_action(image_test):
     t.state.actionable = False
     t.service.dispatch(("image_test", t.png))
     assert not t.api_calls
+    assert len(t.llm_calls) == 1
     assert "No workflow executed" in t.output[-1]
 
 
-def test_repeating_image_after_restart_reuses_result_and_never_claims_live_job(image_test):
+@pytest.mark.parametrize("legacy", [False, True])
+def test_image_registration_uses_complete_form_once_without_notifications(image_test, legacy):
+    from app.automation.saved_image_workflow import NO_ACTION
+    from tests.test_new_installation import FORM, result
+
+    t = image_test
+    t.state.message = FORM
+    t.state.api_result = result()
+    if legacy:
+        t.state.actionable = False
+        t.service.dispatch(("image_test", t.png))
+        with t.queue.connect() as db:
+            job_id = db.execute("SELECT job_id FROM image_reply_queue").fetchone()[0]
+        journal = t.workflow.journal
+        journal.complete(job_id + ":image-test-result", {"output": NO_ACTION, "incoming": FORM})
+        journal.complete(job_id + ":plan", [FORM])
+        journal.claim(job_id + "-0:analysis", job_id, {"request": None})
+        t.state.actionable = True
+        t.llm_calls.clear()
+    t.service.dispatch(("image_test", t.png))
+    assert t.output[-1] == t.state.api_result["kakao-reply"]
+    with pytest.raises(AgentError, match="already processed"):
+        t.service.dispatch(("image_test", t.png))
+    assert t.extracted[-1] == FORM and len(t.llm_calls) == 1
+    assert t.api_calls == [{"workflow_id": "new_installation", "message": FORM}]
+
+
+def test_repeating_image_after_restart_blocks_old_result_and_never_claims_live_job(image_test):
     t = image_test
     # An existing live-chat job must not be processed by this test.
     live_id, _ = t.workflow.jobs.enqueue_pair("live-chat", t.png, t.png)
@@ -273,9 +306,32 @@ def test_repeating_image_after_restart_reuses_result_and_never_claims_live_job(i
         llm_factory=t.forbidden,
         operations_factory=t.forbidden,
     )
-    assert restarted.run(t.png) == RESPONSE
-    assert len(t.api_calls) == 1 and len(t.llm_calls) == 3
+    with pytest.raises(AgentError, match="already processed"):
+        restarted.run(t.png)
+    assert len(t.api_calls) == 1 and len(t.llm_calls) == 1
     assert jobs.claim("live-chat")["job_id"] == live_id
+
+
+def test_legacy_ignored_guardian_addition_reopens_once_without_sms(image_test):
+    from app.automation.saved_image_workflow import NO_ACTION
+    from tests.test_kakao_commands import GUARDIAN, guardian_response
+
+    test = image_test
+    test.state.actionable = False
+    test.service.dispatch(("image_test", test.png))
+    with test.queue.connect() as db:
+        job = db.execute("SELECT job_id FROM image_reply_queue").fetchone()[0]
+    test.workflow.journal.complete(job + ":image-test-result", {
+        "output": NO_ACTION, "incoming": GUARDIAN, "kind": "incoming",
+    })
+    test.state.actionable = True
+    test.state.message = GUARDIAN
+    test.state.api_result = guardian_response()
+    test.service.dispatch(("image_test", test.png))
+    assert test.output[-1] == test.state.api_result["kakao-reply"]
+    with pytest.raises(AgentError, match="already processed"):
+        test.service.dispatch(("image_test", test.png))
+    assert test.api_calls == [{"source": "kakao", "workflow_id": "information_update", "message": GUARDIAN}]
 
 
 @pytest.mark.parametrize("stage", ["extraction", "api"])
@@ -288,7 +344,13 @@ def test_cancel_then_explicit_retry_does_not_repeat_submitted_api(image_test, st
     assert len(t.api_calls) == (1 if stage == "api" else 0)
     t.service.dispatch("stop")
     t.state.cancel_at = None
-    t.service.dispatch(("image_test", t.png))
+    if stage == "api":
+        with pytest.raises(AgentError, match="already has an API attempt"):
+            t.service.dispatch(("image_test", t.png))
+        assert RESPONSE not in t.output
+    else:
+        t.service.dispatch(("image_test", t.png))
+        assert t.output[-1] == RESPONSE
     assert len(t.api_calls) == 1
 
 
@@ -357,10 +419,25 @@ def test_worker_error_is_shown_without_leaking_exception_details(image_test):
     assert not t.api_calls and t.service.stop_input.is_set()
 
 
+def drop_file(widget, urls):
+    from PySide6.QtCore import QMimeData, QPoint, QPointF, Qt
+    from PySide6.QtGui import QDragEnterEvent, QDropEvent
+    from PySide6.QtWidgets import QApplication
+
+    mime = QMimeData()
+    mime.setUrls(urls)
+    enter = QDragEnterEvent(QPoint(10, 10), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+    QApplication.sendEvent(widget, enter)
+    drop = QDropEvent(QPointF(10, 10), Qt.CopyAction, mime, Qt.LeftButton, Qt.NoModifier)
+    QApplication.sendEvent(widget, drop)
+    return enter.isAccepted(), drop.isAccepted()
+
+
+@pytest.mark.parametrize("selection", ["chooser", "drop"])
 def test_test_tools_image_selection_and_output_without_chat(
-    image_test, tmp_path, monkeypatch, qt_app
+    image_test, tmp_path, monkeypatch, qt_app, selection
 ):
-    from PySide6.QtCore import QAbstractNativeEventFilter
+    from PySide6.QtCore import QAbstractNativeEventFilter, QUrl
 
     from app.gui import main_window
 
@@ -393,15 +470,36 @@ def test_test_tools_image_selection_and_output_without_chat(
     path = tmp_path / "capture.png"
     path.write_bytes(t.png)
     monkeypatch.setattr(main_window.QFileDialog, "getOpenFileName", lambda *a: (str(path), "PNG"))
+    warnings = []
+    monkeypatch.setattr(main_window.QMessageBox, "warning", lambda *a: warnings.append(a[-1]))
     try:
+        for index in range(window.tabs.count()):
+            if window.tabs.tabText(index) == "테스트 도구":
+                window.tabs.setCurrentIndex(index)
         window.show()
         assert not window.image_test_run_button.isEnabled()
-        window.choose_test_image()
+        if selection == "drop":
+            assert drop_file(window.image_test_preview, [QUrl.fromLocalFile(str(path))]) == (
+                True,
+                True,
+            )
+        else:
+            window.choose_test_image()
         assert window.image_test_preview.pixmap() is not None
         assert window.image_test_run_button.isEnabled()
+        assert not t.api_calls and not t.llm_calls and t.service.commands.empty()
+        selected_png = window.image_test_png
+        bad = tmp_path / "broken.png"
+        bad.write_bytes(b"invalid image")
+        drop_file(window.image_test_preview, [QUrl.fromLocalFile(str(bad))])
+        assert len(warnings) == 1 and window.image_test_png == selected_png
+        assert window.image_test_file.text() == path.name
         # The run uses the exact previewed bytes even if the original file changes.
         path.write_bytes(b"changed after choosing")
         window.start_image_test()
+        assert not window.image_test_preview.isEnabled()
+        drop_file(window.image_test_preview, [QUrl.fromLocalFile(str(bad))])
+        assert len(warnings) == 1 and window.image_test_png == selected_png
         window.start_image_test()  # A double click must not queue another test.
         assert not window.isMinimized()
         assert not window.image_test_run_button.isEnabled()
@@ -415,7 +513,33 @@ def test_test_tools_image_selection_and_output_without_chat(
         assert window.image_test_text.toPlainText() == MESSAGE
         assert window.image_test_output.isReadOnly()
         assert window.pending_action is None and window.image_test_run_button.isEnabled()
+        assert window.image_test_preview.isEnabled()
     finally:
         window.closing = True
         window.close()
         window.deleteLater()
+
+
+@pytest.mark.parametrize("kind", ["remote", "multiple", "unsupported", "disabled"])
+def test_image_drop_ignores_ineligible_input(qt_app, tmp_path, kind):
+    from PySide6.QtCore import QUrl
+
+    from app.gui.image_drop_preview import ImageDropPreview
+
+    preview = ImageDropPreview()
+    received = []
+    preview.file_dropped.connect(received.append)
+    urls = [QUrl.fromLocalFile(str(tmp_path / "capture.png"))]
+    if kind == "remote":
+        urls = [QUrl("https://example.test/capture.png")]
+    elif kind == "multiple":
+        urls *= 2
+    elif kind == "unsupported":
+        urls = [QUrl.fromLocalFile(str(tmp_path / "document.txt"))]
+    else:
+        preview.setEnabled(False)
+    try:
+        assert drop_file(preview, urls) == (False, False)
+        assert received == []
+    finally:
+        preview.deleteLater()

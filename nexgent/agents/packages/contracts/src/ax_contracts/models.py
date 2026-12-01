@@ -454,8 +454,22 @@ class WeeklyReportBatchResult(ContractModel):
         return self
 
 
+class WardSleepWeek(ContractModel):
+    duration_minutes: float | None = Field(default=None, ge=0)
+    awakenings: float | None = Field(default=None, ge=0)
+    bedtime_mean_minutes: float | None = None
+    wake_mean_minutes: float | None = None
+    bedtime_max_deviation: float | None = Field(default=None, ge=0, le=720)
+    wake_max_deviation: float | None = Field(default=None, ge=0, le=720)
+    bedtime_moderate_days: int = Field(default=0, ge=0, le=7)
+    wake_moderate_days: int = Field(default=0, ge=0, le=7)
+    bedtime_large_days: int = Field(default=0, ge=0, le=7)
+
+
 class WardWeeklyMetricSnapshot(ContractModel):
     """Deterministic metrics for one ward and one seven-day period."""
+
+    sleep: WardSleepWeek = Field(default_factory=WardSleepWeek)
 
     covered_days: int = Field(default=0, ge=0, le=7)
     daily_summary_count: int = Field(default=0, ge=0)
@@ -752,11 +766,14 @@ class WeeklyReportBasicInfo(_WeeklyReportTemplateModel):
     status_description: str = Field(min_length=1, max_length=500)
 
 
-class WeeklyReportComparisonMetrics(_WeeklyReportTemplateModel):
+class WeeklyReportWeekValues(_WeeklyReportTemplateModel):
     current_week: float | None = Field(default=None, ge=0)
     current_week_display: str = Field(min_length=1, max_length=64)
     previous_week: float | None = Field(default=None, ge=0)
     previous_week_display: str = Field(min_length=1, max_length=64)
+
+
+class WeeklyReportComparisonMetrics(WeeklyReportWeekValues):
     comparison_percent: float | None = Field(default=None, ge=0)
     comparison_display: str = Field(min_length=1, max_length=64)
 
@@ -765,6 +782,21 @@ class WeeklyReportComparisonSection(_WeeklyReportTemplateModel):
     title: Literal["활동감지", "리모컨 이용"]
     status: WeeklyReportSectionStatus
     metrics: WeeklyReportComparisonMetrics
+
+
+class WeeklyReportSleepCard(_WeeklyReportTemplateModel):
+    title: Literal["평균 수면 시간", "평균 새벽 각성"]
+    metrics: WeeklyReportWeekValues
+
+
+class WeeklyReportSleepSection(_WeeklyReportTemplateModel):
+    title: Literal["수면 패턴"] = "수면 패턴"
+    status: WeeklyReportSectionStatus
+    description: str
+    tag: str
+    template_id: str | None
+    average_sleep_duration: WeeklyReportSleepCard
+    average_night_awakenings: WeeklyReportSleepCard
 
 
 class WeeklyReportActivitySection(_WeeklyReportTemplateModel):
@@ -881,16 +913,23 @@ class WeeklyReportGuardianActions(_WeeklyReportTemplateModel):
 class WeeklyReportTemplateData(_WeeklyReportTemplateModel):
     """Frontend-ready JSON representation kept alongside legacy Markdown."""
 
-    template_version: Literal["weekly-report-v5"] = "weekly-report-v5"
+    template_version: Literal["weekly-report-v5", "weekly-report-v6"] = "weekly-report-v5"
     title: Literal["주간 생활 리포트"] = "주간 생활 리포트"
     basic_info: WeeklyReportBasicInfo
     weekly_summary: str = Field(min_length=1, max_length=1_000)
     generation_notice: str | None = Field(default=None, min_length=1, max_length=256)
+    sleep_pattern: WeeklyReportSleepSection | None = None
     living_activity: WeeklyReportActivitySection
     indoor_environment: WeeklyReportEnvironmentSection
     device_status: WeeklyReportDeviceSection
     risk_management: WeeklyReportRiskSection
     guardian_actions: WeeklyReportGuardianActions
+
+    @model_validator(mode="after")
+    def validate_sleep_section(self) -> "WeeklyReportTemplateData":
+        if self.template_version == "weekly-report-v6" and self.sleep_pattern is None:
+            raise ValueError("weekly-report-v6 requires sleep_pattern")
+        return self
 
 
 class WardWeeklyReport(ContractModel):
@@ -949,7 +988,8 @@ class WeeklyReportSourceResponse(ContractModel):
     items: list[WardWeeklyMetrics] = Field(default_factory=list, max_length=100)
     skipped: list[SkippedWard] = Field(default_factory=list, max_length=100)
     next_cursor: str | None = Field(default=None, max_length=2_000)
-    warnings: list[str] = Field(default_factory=list, max_length=100)
+    # Each of the 100 wards can have both coverage and comparison warnings.
+    warnings: list[str] = Field(default_factory=list, max_length=200)
 
     @model_validator(mode="after")
     def validate_period(self) -> "WeeklyReportSourceResponse":

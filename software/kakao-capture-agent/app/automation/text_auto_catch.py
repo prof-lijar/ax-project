@@ -10,7 +10,7 @@ from app.api.workflow_llm import check_cancel
 from app.automation.auto_catch import AutoCatchWorkflow
 from app.automation.text_changes import appended_text
 from app.automation.windows_chat_text import WindowsChatText
-from app.models import AgentError
+from app.models import AgentError, ForegroundLost
 from app.storage.chat_paths import chat_queue_key
 from app.storage.text_queue import TextQueue
 
@@ -18,6 +18,7 @@ from app.storage.text_queue import TextQueue
 class TextAutoCatchWorkflow(AutoCatchWorkflow):
     continue_after_submission = False
     extraction_progress = "Extracting incoming messages from queued text; watching continues"
+    extracted_progress = "Text extracted; processing with the LLM; watching continues"
 
     def __init__(
         self,
@@ -161,6 +162,9 @@ class TextAutoCatchWorkflow(AutoCatchWorkflow):
     def send_queued_reply(self, reply):
         return self.sender.send(reply)
 
+    def record_send_outcome(self, outcome, reply, observation=None):
+        pass
+
     def finish_job(self):
         waiting = self.outcome is None and (self.worker is None or self.worker.is_alive())
         if not waiting and self.outcome is None:
@@ -175,7 +179,7 @@ class TextAutoCatchWorkflow(AutoCatchWorkflow):
                 pass
             else:
                 self.text_preview(text)
-                self.progress("Text extracted; processing with the LLM; watching continues")
+                self.progress(self.extracted_progress)
         if waiting:
             return
         reply, error, kind = self.outcome
@@ -204,16 +208,17 @@ class TextAutoCatchWorkflow(AutoCatchWorkflow):
             self.queue.event("auto_analysis_ignored", self.job["job_id"] + ": " + str(kind))
             self.jobs.finish(self.job["job_id"], "ignored")
             self.job = self.outcome = None
-            classification = {
-                "outgoing": "outgoing/AI text",
-                "incoming": "incoming text without a clear supported action",
-            }.get(kind, "UI/no new incoming text")
-            self.progress(f"Capture classified as {classification}; ignored; watching continues")
+            if kind == "incoming":
+                self.progress("Incoming capture finished without a reply; watching continues")
+            else:
+                classification = "outgoing/AI text" if kind == "outgoing" else "UI/no new incoming text"
+                self.progress(f"Capture classified as {classification}; ignored; watching continues")
             return
         self.ensure_foreground()
         reply = self.format_reply(reply)
         self.progress("LLM reply ready; submitting the next queued reply")
         self.jobs.finish(self.job["job_id"], "sending")  # Durable BEFORE touching the composer.
+        self.record_send_outcome("submitting", reply)
         self.sending, self.active = True, False
         try:
             observation = self.send_queued_reply(reply)
@@ -224,11 +229,20 @@ class TextAutoCatchWorkflow(AutoCatchWorkflow):
                 )
             status = "sent" if self.sender.composer_cleared else "submitted"
             self.jobs.finish(self.job["job_id"], status)
-        except Exception:
+            self.record_send_outcome(
+                "composer_cleared" if self.sender.composer_cleared else "submitted_unconfirmed",
+                reply, observation,
+            )
+        except Exception as error:
             # A refused empty-composer/focus check has not attempted delivery.
             # Keep that job for explicit restart; partial input still needs review.
             status = "pending" if getattr(self.sender, "input_started", True) is False else "review"
             self.jobs.finish(self.job["job_id"], status)
+            self.record_send_outcome("not_attempted" if status == "pending" else "uncertain", reply)
+            if isinstance(error, ForegroundLost) and status == "pending":
+                # No input occurred: retain the prepared reply for focus recovery,
+                # without repeating the API call or requiring a fresh run.
+                self.sending, self.active = False, True
             raise
         if not self.sender.composer_cleared:
             self.progress(

@@ -3,9 +3,12 @@
 import asyncio
 import re
 from datetime import date
-from typing import Literal, TypedDict
+from functools import partial
+from typing import Literal, NotRequired, TypedDict
 
 import httpx
+from ax_integrations.address_correction import correct_roster_address
+from ax_integrations.address_review import AddressReviewError
 from ax_integrations.ansimk_members import (
     AnsimkMembersClient,
     MembersError,
@@ -13,12 +16,21 @@ from ax_integrations.ansimk_members import (
 )
 from ax_integrations.chat import ModelRequestError
 from ax_integrations.google_sheets import GoogleSheetsClient, SheetsError
+from ax_integrations.subscriber_identity import SubscriberIdentityError
 from langgraph.graph import END, START, StateGraph
 
 from workflows.ax768.as_update import korea_today
 from workflows.ax768.city_search import USER_SHEETS
 from workflows.ax768.graph import person_sheets_client
-from workflows.ax768.information_policy import InformationPlan, note_for, prepare_plan
+from workflows.ax768.information_policy import (
+    InformationPlan,
+    KakaoInformationPlan,
+    kakao_plan,
+    note_for,
+    phone,
+    prepare_plan,
+    valid_phone,
+)
 from workflows.ax768.information_sheets import (
     AS_LAYOUT,
     LAYOUTS,
@@ -30,24 +42,41 @@ from workflows.ax768.information_sheets import (
     same_name,
     select_as,
 )
-from workflows.ax768.member_address import member_address_matches
+from workflows.ax768.installation_consent import Guardian
+from workflows.ax768.issue_summary import after_kakao_run, summarize_issue
+from workflows.ax768.member_address import (
+    roster_address_matches,
+)
+from workflows.ax768.member_identity import matching_members
 from workflows.ax768.member_note import identity, notes_of
+from workflows.ax768.new_installation_master import register_guardian
+from workflows.ax768.new_installation_sms import guardian_guide
+from workflows.ax768.request_parser import kakao_request
+from workflows.ax768.workflow_lock import workflow_lock
 
 STAGES = ("roster", "as_update", "member_note")
 
 
 class Input(TypedDict):
     information_version: Literal["2"]
+    kakao_version: NotRequired[Literal["1"]]
+    source: NotRequired[Literal["kakao"]]
     message: str
 
 
 class State(Input, total=False):
+    identity_review: dict
+    address_correction: dict
+    issue_summary: str
     region: Literal["울진", "영덕", "광명"] | None
     status: str
     response: str
     plan: dict
     context: dict
     receipts: dict
+    subscriber_name: str
+    addressee: str
+    sms: dict
 
 
 def receipt(
@@ -106,7 +135,13 @@ def tables(http, region):
 def stage_failure_reason(error, phase):
     if isinstance(error, TimeoutError):
         detail = "처리 시간이 초과되었습니다."
-    elif isinstance(error, (SheetsError, MembersError)) or type(error) is ValueError:
+    elif (
+        isinstance(
+            error,
+            (SheetsError, MembersError, AddressReviewError, SubscriberIdentityError),
+        )
+        or type(error) is ValueError
+    ):
         # Adapter errors are locally defined, not raw response bodies.
         detail = str(error)[:500]
         detail = detail.replace(
@@ -121,22 +156,75 @@ def stage_failure_reason(error, phase):
 
 async def find_roster(http, plan):
     """Visit approved rosters sequentially; never treat an error/ambiguity as absence."""
+    strict = isinstance(plan, KakaoInformationPlan)
+    hits = []
+    named = []
     for region in ("울진", "광명", "영덕"):
         roster, cases = tables(http, region)
         try:
             await roster.initialize()
+            if strict:
+                rows = await roster.find(plan.name, include_test_prefix=True)
+                named.extend((region, roster, cases, row) for row in rows)
+                hits.extend(
+                    [
+                        (region, roster, cases, row)
+                        for row in rows
+                        if not plan.address
+                        or await roster_address_matches(
+                            plan.address, row["address"], region
+                        )
+                    ]
+                )
+                if len(hits) > 1:
+                    raise ValueError(
+                        "동명 가입자가 여러 명입니다. 기존 주소와 성명을 확인해 주세요."
+                    )
+                continue
             rows = await roster.find(plan.name)
+            named.extend(
+                (region, roster, cases, row)
+                for row in rows
+                if not plan.current_phone
+                or phone(plan.current_phone) == phone(row["phone"])
+            )
         except SheetsError as exc:
             raise SheetsError(stage_failure_reason(exc, f"{region} 명부")) from None
-        if not matching_roster_rows(plan, rows):
+        candidates = await matching_roster_rows(plan, rows)
+        if not candidates:
             continue
         try:
             await cases.initialize()
             as_rows = await cases.find(plan.name, information_only=True)
         except SheetsError as exc:
             raise SheetsError(stage_failure_reason(exc, "AS 시트")) from None
-        selected = resolve_roster(plan, rows, as_rows)
+        selected = await resolve_roster(plan, candidates, as_rows)
         return region, roster, cases, selected, as_rows
+    if not hits and plan.address:
+        correction = await correct_roster_address(
+            plan.address, [row["address"] for _, _, _, row in named], name=plan.name
+        )
+        if correction:
+            hits = [
+                entry
+                for entry in named
+                if entry[3]["address"] == correction["corrected"]
+            ]
+            if len(hits) != 1:
+                raise ValueError(
+                    "주소 오타에 해당하는 명부 행이 여러 개입니다. 상세 주소를 확인해 주세요."
+                )
+            hits[0][3]["address_correction"] = correction
+    if hits:
+        region, roster, cases, selected = hits[0]
+        await cases.initialize()
+        return (
+            region,
+            roster,
+            cases,
+            selected,
+            await cases.find(selected["name"], information_only=True),
+        )
     raise ValueError("세 지역 가입자 명부에서 일치하는 대상자를 찾지 못했습니다.")
 
 
@@ -148,11 +236,22 @@ async def plan_step(state):
         "context": {},
         "region": None,
     }
+    if state.get("source") == "kakao":
+        base.update(
+            sms={"should_send": False, "recipients": [], "title": "", "text": ""},
+            subscriber_name="",
+            addressee="",
+        )
     try:
         if state.get("information_version") != "2":
             raise ValueError("정보확인 워크플로 버전을 확인해 주세요.")
         async with asyncio.timeout(95):
-            plan = await prepare_plan(state.get("message", ""))
+            message = state.get("message", "")
+            plan = (
+                kakao_plan(message)
+                if kakao_request(state)
+                else await prepare_plan(message)
+            )
         return {**base, "plan": plan.model_dump()}
     except (ValueError, ModelRequestError, TimeoutError):
         return {
@@ -166,7 +265,8 @@ async def roster_step(state):
     dispatched = False
     phase = "가입자 조회"
     try:
-        plan = InformationPlan.model_validate(state["plan"])
+        plan_type = KakaoInformationPlan if kakao_request(state) else InformationPlan
+        plan = plan_type.model_validate(state["plan"])
         async with (
             asyncio.timeout(240),
             httpx.AsyncClient(timeout=25, follow_redirects=False) as http,
@@ -174,15 +274,24 @@ async def roster_step(state):
             region, roster, cases, selected, as_rows = await find_roster(http, plan)
             state = {**state, "region": region}
             phase = "AS 대상 확인"
-            matches = select_as(as_rows, selected)
+            matches = await select_as(as_rows, selected)
             if len(matches) > 100:
                 raise ValueError("동일 가입자의 AS가 100행을 초과해 중단했습니다.")
             layout, row = roster.layout, selected["row"]
             cols = [layout.name, layout.address, layout.phone, layout.birthday] + [
                 c for slot in layout.guardians for c in slot
             ]
+            gender_edit = isinstance(plan, KakaoInformationPlan) and bool(
+                plan.new_gender
+            )
+            if gender_edit:
+                if await roster.cells(["F3"], "FORMATTED_VALUE") != {"F3": "성별"}:
+                    raise ValueError("성별 컬럼을 확인해 주세요.")
+                cols.append("F")
             phase = "가입자 행 재확인"
             before = await roster.snapshot(row, cols)
+            if gender_edit:
+                before["F3"] = "성별"
             if any(
                 str(before[f"{c}{row}"]) != selected[k]
                 for c, k in (
@@ -194,6 +303,15 @@ async def roster_step(state):
                 raise ValueError("검색 후 가입자 행이 변경되었습니다.")
             phase = "수정 정보 확인"
             changes = roster_changes(plan, layout, row, before)
+            adding = (
+                isinstance(plan, KakaoInformationPlan)
+                and plan.guardian
+                and plan.guardian.mode == "add"
+            )
+            if adding and not valid_phone(selected["phone"]):
+                raise ValueError(
+                    "보호자 안내문에 필요한 가입자 연락처를 확인해 주세요."
+                )
             snapshots = {}
             phase = "AS 행 재확인"
             for match in matches:
@@ -234,6 +352,11 @@ async def roster_step(state):
             expected.update({f"{c}{r}": v for r, c, v, _ in changes})
             return {
                 "region": region,
+                **(
+                    {"address_correction": selected["address_correction"]}
+                    if selected.get("address_correction")
+                    else {}
+                ),
                 "receipts": {
                     **state["receipts"],
                     "roster": receipt(
@@ -248,6 +371,7 @@ async def roster_step(state):
                 },
                 "context": {
                     "selected": selected,
+                    "guardian_added_to_roster": bool(adding and changes),
                     "as_rows": [m["row"] for m in matches],
                     "as_before": snapshots,
                     "roster_after": expected,
@@ -276,7 +400,7 @@ async def as_step(state):
             ):
                 raise ValueError("AS 처리 전에 명부가 변경되었습니다.")
             # Recheck the complete matching set, including confirmed absence.
-            matches = select_as(
+            matches = await select_as(
                 await cases.find(ctx["selected"]["name"], information_only=True),
                 ctx["selected"],
             )
@@ -348,15 +472,13 @@ async def as_step(state):
         )
 
 
-def resolve_information_member(rows, selected, region):
+async def resolve_information_member(rows, selected, region):
     named = [r for r in rows if same_name(r.get("full_name", ""), selected["name"])]
-    matches = [
-        identity(r)
-        for r in named
-        if member_address_matches(selected["address"], r.get("address") or "", region)
-    ]
+    matches = await matching_members(
+        rows, selected["name"], selected["address"], region
+    )
     if len(matches) == 1:
-        return matches[0]
+        return identity(matches[0]), matches[0].get("identity_review")
     if len(matches) > 1:
         raise ValueError(
             f"이름·주소가 일치하는 가입자가 {len(matches)}명이라 한 명으로 확인하지 못했습니다."
@@ -394,7 +516,7 @@ async def member_step(state):
             selected = ctx["selected"]
             if not selected["address"].strip():
                 raise ValueError("마스터페이지 대상자 주소가 없습니다.")
-            member = resolve_information_member(
+            member, review = await resolve_information_member(
                 await client.search(selected["name"]), selected, state.get("region")
             )
             phase = "마스터페이지 가입자 재확인"
@@ -421,37 +543,85 @@ async def member_step(state):
                     ),
                 },
             }
+            sms = {}
+            verified_changes = [ctx["note"]]
+            if kakao_request(state):
+                change = state["plan"].get("guardian")
+                if change and change["mode"] == "add":
+                    phase = "마스터페이지 보호자 연결 확인"
+                    if phone(str(before.get("mobile") or "")) != phone(
+                        selected["phone"]
+                    ):
+                        raise ValueError(
+                            "가입자 명부와 마스터페이지의 가입자 번호가 다릅니다."
+                        )
+                    guardian = Guardian(
+                        change["name"], phone(change["phone"]), change["relationship"]
+                    )
+                    guide = guardian_guide(
+                        selected["name"], phone(selected["phone"]), state["region"]
+                    )
+
+                    def dispatch():
+                        nonlocal dispatched
+                        dispatched = True
+
+                    linked_now = await register_guardian(
+                        client, guardian, member["member_id"], dispatch
+                    )
+                    verified_changes.append("보호자 성명·번호 및 가입자와의 관계 확인")
+                    if linked_now or ctx["guardian_added_to_roster"]:
+                        sms = {
+                            "sms": {
+                                "should_send": True,
+                                "recipients": [guardian.mobile],
+                                "title": "안심지키미 기기 설치 안내",
+                                "text": guide,
+                            }
+                        }
             if desired != old:
                 phase = "일반사항 저장 전 확인"
                 fresh = await client.detail(member["member_id"])
                 if identity(fresh) != member or notes_of(fresh) != old:
                     raise ValueError("저장 직전에 일반사항이 변경되었습니다.")
                 phase = "일반사항 저장"
+                previous_dispatch = dispatched
                 dispatched = True
                 try:
                     await client.write_notes(member["member_id"], desired)
                 except MembersRejected:
-                    dispatched = False
+                    dispatched = previous_dispatch
                     raise
                 phase = "일반사항 저장 결과 확인"
                 after = await client.detail(member["member_id"])
                 if identity(after) != member or notes_of(after) != desired:
                     raise MembersError("저장 결과가 일치하지 않습니다.")
             return {
+                **({"identity_review": review} if review else {}),
                 "receipts": {
                     **state["receipts"],
                     "member_note": receipt(
                         "updated",
                         "기존 기록을 보존하고 일반사항을 기재했습니다.",
                         [member["member_id"]],
-                        [ctx["note"]],
+                        verified_changes,
                         True,
                     ),
                 },
+                **sms,
+                "subscriber_name": selected["name"],
+                "addressee": selected["name"],
                 "status": "completed",
                 "response": "가입자 명부, AS 처리와 마스터페이지 기록을 완료했습니다.",
             }
-    except (MembersError, ValueError, KeyError, TypeError, TimeoutError) as exc:
+    except (
+        MembersError,
+        ValueError,
+        KeyError,
+        TypeError,
+        OSError,
+        httpx.HTTPError,
+    ) as exc:
         return stopped(
             state, "member_note", stage_failure_reason(exc, phase), dispatched
         )
@@ -461,13 +631,45 @@ def next_stage(next_name):
     return lambda state: next_name if state.get("status") == "running" else END
 
 
+async def kakao_stages(state):
+    # Keep one slash command's read/check/write sequence together across workers.
+    # The installation workflow uses this lock around its guardian and roster writes.
+    try:
+        async with workflow_lock(
+            "new-installation.lock",
+            "다른 가입자 정보 처리 중입니다. 잠시 후 다시 실행해 주세요.",
+        ):
+            updates = {}
+            for step in (roster_step, as_step, member_step):
+                updates.update(await step({**state, **updates}))
+                if updates.get("status", "running") != "running":
+                    break
+            return updates
+    except (ValueError, OSError):
+        return stopped(
+            state,
+            "roster",
+            "다른 가입자 정보 처리 중이거나 잠금을 열 수 없습니다. 잠시 후 다시 실행해 주세요.",
+        )
+
+
+def after_prepare(state):
+    if state.get("status") != "running":
+        return after_kakao_run(state)
+    return "kakao_stages" if state.get("source") == "kakao" else "roster"
+
+
 builder = StateGraph(State, input_schema=Input)
 builder.add_node("prepare", plan_step)
 builder.add_node("roster", roster_step)
 builder.add_node("as_update", as_step)
 builder.add_node("member_note", member_step)
 builder.add_edge(START, "prepare")
-builder.add_conditional_edges("prepare", next_stage("roster"))
+builder.add_node("kakao_stages", kakao_stages)
+builder.add_conditional_edges("prepare", after_prepare)
+builder.add_node("summarize_issue", partial(summarize_issue, workflow="정보수정"))
+builder.add_conditional_edges("kakao_stages", after_kakao_run, ["summarize_issue", END])
+builder.add_edge("summarize_issue", END)
 builder.add_conditional_edges("roster", next_stage("as_update"))
 builder.add_conditional_edges("as_update", next_stage("member_note"))
 builder.add_edge("member_note", END)

@@ -1,5 +1,158 @@
 # Validation and Windows acceptance
 
+## rc.57 local Windows build — 2026-11-30
+
+Built the Windows x64 executable locally using cached Windows Python 3.12.10
+and PyInstaller under Wine, from rc.56 plus the bounded OCR image preprocessing.
+The build and tests used isolated copies of the rc.56 Wine environment, including
+its native Windows runtime DLLs. Source and packaged startup checks each passed
+all ten checks. PE inspection confirmed the GUI subsystem, x64 architecture and
+rc.57 version metadata. All 61 bundled application modules and the PowerShell/SQLite
+resources matched the release source.
+
+The complete Windows suite under Wine produced **933 passed and 3 failed**.
+The failures match rc.56: `test_native_readonly_transcript_excludes_composer_and_reads_korean`
+and both `test_windows_helper_with_real_windowless_qml_editor` cases. No tests
+were removed or bypassed. Real KakaoTalk and OCR accuracy still need on-device
+validation; this remains an unsigned prerelease.
+
+Executable SHA-256: `568537282ca3ee9bfa6b22da7b8d03c50ffc774442b6e9c5084094908992627e`.
+
+## Vision text preprocessing — 2026-11-30
+
+Added bounded luminance contrast and sharpening after the existing 2× resize.
+Targeted validation: **139 passed** across `test_vision_image.py`, `test_incoming.py`,
+`test_workflow.py`, `test_keyword_screen_retry.py` and `test_saved_image_workflow.py`.
+Ruff passed for the changed preprocessing module and tests. The run reported nine
+existing Qt drag-event deprecation warnings.
+
+Synthetic light/dark text checks verify increased contrast, retention of connected
+digit/punctuation components, unchanged flat bubble backgrounds, bounded pixel
+adjustments, source preservation and image limits. Visually inspected a synthetic
+Korean command with a name, address, slashes, hyphen, underscore and leading zeros.
+This is not an OCR accuracy benchmark. No live model or business workflow was run.
+Windows packaged validation is recorded in the rc.57 section above.
+
+Remaining acceptance: compare transcription against manually checked real KakaoTalk
+captures using the configured vision model, including dense batches, small fonts,
+dark themes and ambiguous Korean characters. Use an extraction-only harness;
+Run Image Test also executes the business API and is not a read-only OCR benchmark.
+
+## rc.56 local Windows build — 2026-11-30
+
+Built the Windows x64 executable locally with cached Windows Python 3.12.10
+and PyInstaller under Wine, from rc.55 plus the bounded screening retry change.
+Source and packaged startup checks each passed all ten checks. PE inspection
+confirmed the GUI subsystem, x64 architecture and rc.56 version metadata.
+All 61 bundled application modules and the PowerShell/SQLite resources matched
+the release source.
+
+The complete Windows test run under Wine produced **927 passed and 3 failed**,
+including all eight new screening retry tests passing. The three failures are
+the same native accessibility cases documented for rc.55:
+`test_native_readonly_transcript_excludes_composer_and_reads_korean` and both
+`test_windows_helper_with_real_windowless_qml_editor` cases. No tests were
+removed or bypassed. Real KakaoTalk behavior still requires on-device validation;
+this remains an unsigned prerelease.
+
+Executable SHA-256: `75077763fb7f59170c4ea58d93e0f7dfc4cbd8e358bfffccfc8a07cf2f93bbbe`.
+
+## rc.55 local Windows build — 2026-11-27
+
+Built the Windows x64 executable locally with cached Windows Python 3.12.10
+and PyInstaller under Wine. Source and packaged startup checks each passed all
+ten checks. PE inspection confirmed the GUI subsystem, x64 architecture and
+rc.55 version metadata. All **61** bundled application modules, including
+`app.api.vision_image`, matched the release source; bundled PowerShell and SQLite
+resources also matched.
+
+The complete Windows test run under Wine produced **919 passed and 3 failed**.
+The failures are the same native accessibility cases recorded for rc.54:
+`test_native_readonly_transcript_excludes_composer_and_reads_korean` and both
+`test_windows_helper_with_real_windowless_qml_editor` cases. These were previously
+reproduced on unchanged rc.53 in the same Wine environment. No failing tests were
+removed or bypassed. Live KakaoTalk capture/input and native Windows accessibility
+still need on-device validation; this remains a prerelease.
+
+Executable SHA-256: `91a670226d39407fb2fc83421d34836504fc8992dda6fed6c4fce0efbdc9c3ed`.
+
+## AX768 response compatibility audit — 2026-11-27
+
+Checked the current desktop client against backend-generated unified responses
+for device adjustment/power, information updates (including guardian commands),
+device replacement, collection, loss, installation confirmation, fault
+confirmation and new installation. The backend contract tests exercise actual
+FastAPI dispatch/normalization and pass the resulting bodies to the desktop's
+production parser in a separate process; upstream Agent Server calls are mocked.
+
+Results: **42 backend-to-desktop contract tests passed**, covering successful
+results, permitted skips, missing records, clarification, disconnected devices,
+uncertain saves, malformed receipts, upstream timeout/version failures and SMS
+instructions. **373 desktop tests passed** across unified response/delivery,
+Kakao commands, installation, direct device requests and the API response viewer.
+The backend dispatch/Kakao test bodies also passed (265 including the 42 contract
+cases); the initial contract teardown errors were missing OpenCV imports in the
+backend interpreter, not rejected response bodies.
+
+The audit corrected that import dependency by loading OpenCV/NumPy and PNG
+encoding only when preparing a vision image. Response parsing no longer requires
+native image libraries. Afterward, all 42 contract tests passed and **238**
+targeted vision/response regression tests plus Ruff passed. No response-format
+changes were required. No live writes, SMS or Kakao delivery were performed;
+installed Windows executable parity was not checked.
+
+Reproduce from `nexgent/backend` with the sibling desktop checkout available:
+
+```bash
+PYTHONDONTWRITEBYTECODE=1 .venv/bin/python -m pytest -p no:cacheprovider tests/test_ax768_desktop_contract.py -q
+```
+
+## Vision screenshot enlargement — 2026-11-27
+
+All vision requests now enlarge the complete screenshot to twice its width and
+height using OpenCV bicubic interpolation and encode the result as PNG. Startup
+classification, before/after classification (both frames), saved-image analysis,
+and the simulated test workflow share the preparation function. Stored captures,
+previews and capture hashes retain the original image. Text-only requests are
+unchanged. No cropping or model-specific detail parameter is introduced.
+
+Malformed PNGs, source images above 16 megapixels, and source or enlarged PNGs
+above 20 MiB are rejected before transmission. Format-fallback requests reuse the
+already-prepared image rather than enlarging it again.
+
+Validation: **321 tests passed**, covering image preparation, incoming analysis,
+test workflows, auto-catch, saved images, queued visual capture and unified
+workflows. Ruff and whitespace checks passed. The supplied 374×634 screenshot
+produced a 748×1268 PNG; its source file hash remained unchanged.
+
+A subsequent OCR-only live check used the actual `IncomingLLM.classify_latest`
+method and the configured `gemma-4-31b` model with this sample. The outgoing image
+was verified as 748×1268 (327,226 PNG bytes). The model classified the message as
+incoming and transcribed the expected road name `영덕대게로` correctly in 10.66
+seconds. This is one successful sample, not a measured accuracy improvement over
+the original image. No Sheets, installation or messaging calls were made. See the rc.55 local Windows build above for subsequent packaged validation.
+
+Reproduce from `kakao-capture-agent`:
+
+```bash
+.venv/bin/python -m pytest tests/test_vision_image.py tests/test_incoming.py tests/test_workflow.py tests/test_auto_catch.py tests/test_saved_image_workflow.py tests/test_queued_visual_catch.py tests/test_unified_workflow.py -q
+```
+
+## rc.54 local Windows build — 2026-11-26
+
+Built the Windows x64 executable locally with cached Windows Python 3.12.10
+and PyInstaller under Wine. Both source and packaged startup checks passed all
+ten checks. PE inspection confirmed GUI subsystem, x64 architecture and rc.54
+version metadata; all 60 bundled application modules matched the release source.
+
+The full test suite under Wine produced **913 passed and 3 failed**. The failures
+were the native read-only transcript test and the two real QML accessibility
+helper cases. All three also failed when rerun against unchanged rc.53 source
+in the same Wine environment. Live KakaoTalk capture and accessibility still
+require on-device Windows validation; this is a prerelease.
+
+Executable SHA-256: `50539cbd82c05f1a9d7ba19eabdd3103208028f42079dee0dd70e7f05411f7b2`.
+
 ## Windows release validation
 
 [Release v0.1.0-rc.24](https://github.com/prof-lijar/ax-project/releases/tag/kakao-capture-agent-v0.1.0-rc.24) was built and published on 2026-11-19 by [Windows Actions run 44465545991](https://github.com/prof-lijar/ax-project/actions/runs/44465545991).
@@ -15,6 +168,90 @@ The first Windows attempt passed 358 tests but the legacy UIA-helper integration
 Actual KakaoTalk capture/scrolling and test-reply delivery, a clean Windows 10/11 PC, sign-in startup, mixed-DPI selection, and the soak gate below still require manual validation. The release is therefore marked as a prerelease.
 
 ## Automated validation
+
+### Device commands match the web request — 2026-11-26
+
+The affected suites passed **637 tests, with 22 platform-dependent cases
+skipped**; Ruff and whitespace checks passed. The direct-device regression
+uses `이은경/헌릉로8길58/전원연결` and the supplied reply with AS skipped and
+the member note already present. Both live processors send exactly
+`workflow_id`, original `message`, and `confirmed_name: null` through a mock
+HTTP transport, without a second LLM call. All six slash-field orders are
+covered. A minimal device response containing workflow identity, `ok: true`
+and `response` also succeeds without optional receipt metadata or a duplicate
+Kakao field. Existing delivery tests assert the three-field HTTP payload and
+the exact API response handed to the composer.
+
+No request was sent to the real LAN API during these tests. A Windows rebuild
+and on-device capture/delivery check are still required.
+
+### Run Agent fresh restart and API JSON diagnostics — 2026-11-26
+
+The affected automation, queue, API contract and GUI suites passed **524 tests,
+with 22 platform-dependent cases skipped**. Ruff and whitespace checks passed.
+New regressions cover archiving two old review captures on restart while
+processing the unchanged latest message, follow-up requests after a successful
+reply, preserving the comparison baseline after exhausted screening, startup
+screening recovery, and live status updates without polling log spam.
+
+Continuous-processing tests hold keyword screening and the first API operation
+open while 40 changed frames arrive. Exactly 20 keyword-matched messages are
+saved and processed in order; the 20 ordinary messages create no workflow jobs
+or saved images. Later requests continue even when the first API call fails.
+Additional checks cover temporary-frame bounds, Stop clearing the buffer,
+focus loss before typing without API replay, and other chats continuing while
+one chat retries focus.
+
+API tests verify raw successful, contract-invalid, HTTP-error and non-JSON bodies
+reach the debug viewer without login/account responses. Qt tests cover worker
+signals, complete JSON documents, Korean text, copy, clear and bounded history.
+The new tab was also inspected offscreen in the full application window.
+
+The full suite was interrupted after stalling in the existing
+`tests/test_api.py::test_upload_worker_exhausts_retries_without_losing_image`
+test; the affected suites completed separately. Native Windows focus recovery,
+live vision extraction and KakaoTalk delivery still need validation with a
+rebuilt executable. No live API operations or chat messages were sent during
+these tests.
+
+### Drag-and-drop image selection — 2026-11-23
+
+The saved-image and GUI suites passed **33 tests** with simulated Qt drag/drop
+events. Both chooser and drop paths execute the same image-test workflow and
+display the same API result. Tests verify that selecting an image does not call
+the API, malformed files preserve the last valid selection, dropping is blocked
+during a run, and remote URLs, multiple files and unsupported extensions are
+ignored. Lint and whitespace checks passed. The drop prompt was visually checked
+in the Test tools layout. Native Windows Explorer dragging remains a manual
+check for the next Windows build; rc.40 does not include this source change.
+
+Reproduce with `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest
+tests/test_saved_image_workflow.py tests/test_gui.py -q`. On Windows, drag one
+PNG/JPEG/BMP from Explorer onto the preview, verify it appears without starting
+processing, then click **Run Image Test** and check Output. Repeat with an invalid
+file and while a test is running; neither may replace the selected valid image.
+
+### Live activity tabs per chat — 2026-11-23
+
+The Linux regression suite passed **568 tests, with 24 Windows-only cases skipped**.
+Ruff lint and whitespace checks passed. Activity was visually inspected offscreen
+at 1080 × 860 and 820 × 640 with three Korean chat names; the smaller window uses
+the existing outer scroll area.
+
+Coverage includes queued Qt signals from a background thread while chat tabs are
+hidden, duplicate chat titles, literal service text, stable identity routing,
+retained history across selection changes, late events from removed chats,
+independent 300-line bounds and preserving the reader's scroll position. The
+production workflow callbacks are exercised for single-chat and three-chat
+progress/API activity, plus Stop and Pause in every affected chat. Settings saves
+refresh the selection labels and log identities.
+
+Reproduce with `QT_QPA_PLATFORM=offscreen .venv/bin/python -m pytest -q` from this
+directory. On Windows, select three authorized chats and open **Activity**. Check
+each named tab while all three receive messages, verify processing and reply
+events appear only in the originating tab, and check **All activity** for the
+combined stream. Pause/Stop must appear in all affected tabs. This source change
+is newer than rc.40 and requires a new Windows build for on-device validation.
 
 ### Saved-image unified API test — 2026-11-23
 
@@ -53,7 +290,7 @@ These tests use mocked model responses and synthetic images. For on-device accep
 
 Portable suite: **408 passed, 24 Windows-only tests skipped in 13.54 seconds**. Ruff lint, changed-file formatting, and diff checks passed. Offscreen visual inspection covered the desktop at 1080 × 860 and 820 × 640 and Settings at 780 × 740 and 660 × 520; all tabs fit without horizontal scrolling and Stop remains visible across workspace tabs.
 
-Device regression coverage verifies the exact multiline completion template for location changes and power connections in both Bizgo environments, confirms the actual queued send omits the generic reply suffix, and retains API/SMS replay protection and honest noncompletion replies. Incoming-message classification ignores the new `[자동 확인]` prefix even if the model misclassifies it. Windows-native appearance, DPI scaling, and real KakaoTalk delivery still require on-device acceptance.
+Device regression coverage verifies exact API response delivery for location changes and power connections, current replies on new requests, and suppression of previously attempted jobs. Incoming-message classification ignores the new `[자동 확인]` prefix even if the model misclassifies it. Windows-native appearance, DPI scaling, and real KakaoTalk delivery still require on-device acceptance.
 
 ### First-line notes and region-prefix matching — 2026-11-19
 
@@ -365,3 +602,19 @@ Record Windows build, Python version, KakaoTalk version, monitor arrangement/sca
 Keep the PC unlocked and target visible. Record CPU, resident memory, queue depth, local storage, and upload latency hourly. Include network interruption, lock/unlock, and history scanning. Pass only if the UI stays responsive, memory/storage remain bounded, every durably queued capture is either acknowledged or visibly retained, and no known target-invalid state is reported as monitoring. Retain logs and record any incomplete history intervals. Message-level completeness is not an acceptance claim.
 
 Do not mark this gate or the Windows packaging checks passed based solely on Linux unit tests.
+
+## Unified response contract and delivery audit (2026-11-26)
+
+The targeted Linux run passed **526 tests with 21 Windows-only skips**. It covered the response contract, device/unified processing, installations, guardian additions, saved-image output, multi-chat queues, composer handling, and GUI behavior. Ruff passed on the changed Python files.
+
+```bash
+.venv/bin/python -m pytest -q tests/test_unified_response_contract.py tests/test_unified_workflow.py tests/test_device_workflow.py tests/test_new_installation.py tests/test_saved_image_workflow.py tests/test_kakao_commands.py tests/test_multi_chat.py tests/test_queued_visual_catch.py tests/test_text_auto_catch.py tests/test_replies.py tests/test_gui.py
+```
+
+Coverage includes all five failure outcomes across eight workflows; consistent outcome flags; required execution IDs/issues; equal reply fields; legitimate skipped AS updates; successful fault recording with a disconnected device; immutable response snapshots; current-execution linkage before typing; refused, uncertain, and composer-cleared sends; separate execution IDs for identical requests; and exclusion of old attempted operations from a resumed job's new delivery audit.
+
+SMS tests distinguish provider acceptance from actual delivery, test routing, sandbox use, and partial uncertainty. Boundary tests enforce the combined API-plus-SMS 2,000-character limit and preserve oversized candidates for review. Native KakaoTalk delivery remains a manual Windows acceptance check. Build validation for rc.53 is recorded in `docs/unified-response-contract-and-delivery-audit.md`.
+
+The complete isolated Linux suite passed **847 tests with 27 platform skips** in 19.63 seconds. It ran outside the restricted sandbox to allow the local loopback/threading tests to complete. This validates the release source, not native Windows interaction.
+
+The rc.53 native Windows build passed all **874 tests** plus source and packaged startup checks in [run 45779269069](https://github.com/prof-lijar/ax-project/actions/runs/45779269069). The published EXE, checksum, and startup-report digests match the verified local files.

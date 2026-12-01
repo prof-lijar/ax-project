@@ -139,6 +139,8 @@ def _correction_feedback(exc: Exception) -> str:
         return "마침표로 구분되는 짧은 문장을 한 문단으로 작성하세요."
     if "first sentence" in message:
         return "첫 문장을 더 짧고 자연스럽게 다시 작성하세요."
+    if "verified sleep finding" in message:
+        return "제공된 수면 패턴 설명을 근거로 관찰된 내용을 한 번 포함하세요."
     if "material section" in message:
         return "살펴볼 생활 활동, 생활 패턴, 실내 환경 또는 기기 상태를 빠뜨리지 말고 자연스럽게 포함하세요."
     if "at most 500 characters" in message:
@@ -158,7 +160,7 @@ def _correction_feedback(exc: Exception) -> str:
     if "warm haeyo register" in message:
         return "딱딱한 합니다체를 존중하는 높임말과 부드러운 해요체로 바꾸세요."
     if "report-excluded topic" in message:
-        return "수면과 출동 관련 내용을 모두 제거하고 제공된 보고 영역만 작성하세요."
+        return "제공된 수면 관찰만 사용하고 출동 관련 내용은 제외하세요."
     if "required topic" in message:
         return "required_topics에 포함된 중요한 이슈를 analysis_text에서 빠짐없이 언급하세요."
     return "제공된 데이터와 출력 규칙을 다시 확인해 총평 본문만 작성하세요."

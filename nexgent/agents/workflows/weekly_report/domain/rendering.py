@@ -24,7 +24,10 @@ from ax_contracts import (
     WeeklyReportPeriod,
     WeeklyReportRiskMetrics,
     WeeklyReportRiskSection,
+    WeeklyReportSleepCard,
+    WeeklyReportSleepSection,
     WeeklyReportTemplateData,
+    WeeklyReportWeekValues,
 )
 
 from .activity_policy import (
@@ -56,6 +59,7 @@ from .risk_score_policy import (
     risk_score_description,
     risk_score_status_label,
 )
+from .sleep_policy import assess_sleep
 
 _WEEKDAYS = ("월", "화", "수", "목", "금", "토", "일")
 
@@ -70,6 +74,7 @@ def render_report(
 
     current = metrics.current
     previous = metrics.previous
+    sleep = _sleep_section(metrics)
     activity = assess_activity(metrics)
     environment = assess_environment(metrics)
     reception = assess_device_reception(current)
@@ -85,6 +90,7 @@ def render_report(
         value for value in (narrative.headline, narrative.analysis_text) if value
     )
     template_data = WeeklyReportTemplateData(
+        template_version="weekly-report-v6",
         basic_info=WeeklyReportBasicInfo(
             subscriber_name=metrics.display_name,
             week_label=_week_label(metrics.week_start),
@@ -102,6 +108,7 @@ def render_report(
             status_description=risk_score_description(risk_score),
         ),
         weekly_summary=summary_text,
+        sleep_pattern=sleep,
         living_activity=WeeklyReportActivitySection(
             descriptions=_activity_descriptions(activity),
             tag=_activity_tag(activity),
@@ -209,6 +216,16 @@ def render_report(
 
 # 주요 내용
 
+## 수면 패턴
+
+- 상태: {sleep.status}
+- 설명: {sleep.description}
+- 태그: {sleep.tag}
+- 평균 수면 시간: {sleep.average_sleep_duration.metrics.current_week_display} (2주 전 {sleep.average_sleep_duration.metrics.previous_week_display})
+- 평균 새벽 각성: {sleep.average_night_awakenings.metrics.current_week_display} (2주 전 {sleep.average_night_awakenings.metrics.previous_week_display})
+
+---
+
 ## 생활 활동
 
 설명:
@@ -305,6 +322,53 @@ def render_report(
         markdown=markdown,
         generation_mode=generation_mode,
         generation=generation,
+    )
+
+
+def _duration_display(minutes: float | None) -> str:
+    if minutes is None:
+        return "-"
+    hours, remainder = divmod(int(minutes + 0.5), 60)
+    return f"{hours}시간 {remainder}분"
+
+
+def _awake_display(count: float | None) -> str:
+    return "-" if count is None else f"{round(count, 1):g}회"
+
+
+def _sleep_section(metrics: WardWeeklyMetrics) -> WeeklyReportSleepSection:
+    current, previous = metrics.current.sleep, metrics.previous.sleep
+    finding = assess_sleep(current, previous)
+    descriptions = [finding.description] if finding else []
+    missing_duration = current.duration_minutes is None
+    missing_count = current.awakenings is None
+    if missing_duration and missing_count:
+        descriptions.append("지난 주는 수면 패턴을 살펴볼 정보가 부족했어요.")
+    elif missing_duration:
+        descriptions.append("지난 주는 수면시간을 살펴볼 정보가 부족했어요.")
+    elif missing_count:
+        descriptions.append("지난 주는 새벽각성횟수를 살펴볼 정보가 부족했어요.")
+    return WeeklyReportSleepSection(
+        status=finding.status if finding else ("자료 없음" if missing_duration and missing_count else "판정 불가"),
+        description=" ".join(descriptions) or "수면 패턴의 변화를 판단하기 어려워요.",
+        template_id=finding.template_id if finding else None,
+        tag=finding.tag if finding else ("정보 부족" if missing_duration or missing_count else "판정 불가"),
+        average_sleep_duration=WeeklyReportSleepCard(
+            title="평균 수면 시간",
+            metrics=WeeklyReportWeekValues(
+                current_week=current.duration_minutes, previous_week=previous.duration_minutes,
+                current_week_display=_duration_display(current.duration_minutes),
+                previous_week_display=_duration_display(previous.duration_minutes),
+            ),
+        ),
+        average_night_awakenings=WeeklyReportSleepCard(
+            title="평균 새벽 각성",
+            metrics=WeeklyReportWeekValues(
+                current_week=current.awakenings, previous_week=previous.awakenings,
+                current_week_display=_awake_display(current.awakenings),
+                previous_week_display=_awake_display(previous.awakenings),
+            ),
+        ),
     )
 
 

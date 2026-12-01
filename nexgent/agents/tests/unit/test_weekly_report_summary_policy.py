@@ -69,7 +69,7 @@ def test_fact_package_supplies_section_results_without_formula_summary() -> None
 def test_prompt_uses_requested_system_instructions_and_report_data_only() -> None:
     messages = build_messages(_desired_facts())
 
-    assert PROMPT_VERSION == "weekly-korean-free-summary-v28"
+    assert PROMPT_VERSION == "weekly-korean-free-summary-v29"
     assert len(messages) == 1
     system = messages[0]["content"]
     assert SYSTEM_PROMPT.startswith("당신은 고령자 생활 모니터링 서비스의")
@@ -116,7 +116,7 @@ async def test_llm_authors_the_complete_weekly_summary_without_formula_copy() ->
     narrative, mode, metadata = await generate_narrative(Model(), facts)
 
     assert mode == "llm"
-    assert metadata.prompt_version == "weekly-korean-free-summary-v28"
+    assert metadata.prompt_version == "weekly-korean-free-summary-v29"
     assert f"{narrative.headline} {narrative.analysis_text}" == desired
     assert narrative.observations == []
     assert narrative.suggestions == []
@@ -421,6 +421,102 @@ def test_summary_name_normalizes_service_separator_only_in_summary() -> None:
     assert validate_summary_text(summary, facts) == summary
     assert facts.weekly_report_data is not None
     assert facts.weekly_report_data.subscriber == "[넥스터]_김동현"
+
+
+@pytest.mark.parametrize(
+    ("name", "opening"),
+    [
+        ("신잠선", "지난 한 주 신잠선님은"),
+        ("권성님", "지난 한 주 권성님님은"),
+        ("어르신", "지난 한 주에는"),
+    ],
+)
+@pytest.mark.asyncio
+async def test_summary_accepts_subscriber_name_edge_cases(
+    name: str, opening: str,
+) -> None:
+    facts = _desired_facts(name)
+    summary = (
+        f"{opening} 활동이 조금 줄었지만 TV 이용 등 일상적인 생활 패턴은 조금 늘었어요. "
+        "생활 정보는 빠짐없이 잘 들어왔고 습한 날이 여러 번 이어졌어요. "
+        "제습이나 환기 상태를 살펴봐 주세요."
+    )
+
+    class Model:
+        async def complete(self, *args, **kwargs):
+            return summary
+
+    narrative, mode, _ = await generate_narrative(Model(), facts)
+    assert mode == "llm"
+    assert f"{narrative.headline} {narrative.analysis_text}" == summary
+    assert facts.weekly_report_data.subscriber == name
+
+
+def test_name_ending_in_nim_still_requires_an_added_honorific() -> None:
+    facts = _desired_facts("권성님")
+    summary = (
+        "지난 한 주 권성님은 활동이 조금 줄었지만 TV 이용 등 일상적인 생활 패턴은 조금 늘었어요. "
+        "생활 정보는 빠짐없이 잘 들어왔고 습한 날이 여러 번 이어졌어요. "
+        "제습이나 환기 상태를 살펴봐 주세요."
+    )
+    with pytest.raises(ValueError, match="required opening format"):
+        validate_summary_text(summary, facts)
+
+
+@pytest.mark.parametrize("name", ["신잠선", "권성님", "어르신", "김영희"])
+@pytest.mark.parametrize("no_reception", [False, True])
+def test_name_edge_cases_retain_meaningful_fallback(
+    name: str, no_reception: bool,
+) -> None:
+    facts = (
+        build_fact_package(
+            _metrics(
+                display_name=name,
+                current_updates={
+                    "covered_days": 0,
+                    "daily_summary_count": 0,
+                    "device_good_count": None,
+                    "device_power_count": None,
+                    "device_position_count": None,
+                    "risk_detected_count": 0,
+                },
+            )
+        )
+        if no_reception else _desired_facts(name)
+    )
+    narrative = build_fallback(facts)
+    summary = f"{narrative.headline} {narrative.analysis_text}"
+    assert validate_summary_text(summary, facts) == summary
+    assert "아래 항목" not in summary
+    if name != "어르신":
+        assert summary.startswith(f"지난 한 주 {name}님은")
+    if no_reception:
+        assert "생활 정보가 들어오지 않은 날" in summary
+        assert "기기 전원이 잘 연결되어 있는지 확인해 주세요" in summary
+    else:
+        assert "활동" in summary and "생활 패턴" in summary and "습한" in summary
+    assert facts.weekly_report_data.subscriber == name
+
+
+@pytest.mark.parametrize(
+    ("extra", "reason"),
+    [
+        ("잠을 잘 주무셨어요.", "report-excluded topic"),
+        ("신잠선잠을 잘 주무셨어요.", "report-excluded topic"),
+        ("안전하게 지내셨어요.", "unsupported safety reassurance"),
+        ("어르신은 잘 지내셨어요.", "generic subscriber reference"),
+    ],
+)
+def test_subscriber_name_exemption_does_not_exempt_prose(
+    extra: str, reason: str,
+) -> None:
+    facts = _desired_facts("신잠선")
+    summary = (
+        "지난 한 주 신잠선님은 활동이 줄고 TV 이용 등 일상적인 생활 패턴이 늘었어요. "
+        f"습한 날이 이어졌어요. {extra} 환기 상태를 살펴봐 주세요."
+    )
+    with pytest.raises(ValueError, match=reason):
+        validate_summary_text(summary, facts)
 
 
 def test_summary_validation_accepts_consolidated_attention_summary() -> None:

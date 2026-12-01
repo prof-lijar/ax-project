@@ -19,6 +19,9 @@ describe("운영시트에이젠트 workspace", () => {
     const html = renderToStaticMarkup(<Ax768WorkbenchPage />);
     expect((html.match(/<select[^>]*id="ax-case"[\s\S]*?<\/select>/)?.[0].match(/<option /g) ?? [])).toHaveLength(9);
     expect(html).toContain('id="ax-message"'); expect(html).toContain("Use example");
+    expect(html).toContain("5 sheets");
+    expect(html).toContain("1RqzzEENhXhw9KsrzcfS25ING7c3PDZt10YMhBMwHzsk/edit#gid=1258042007");
+    expect(html).toContain("1Y0Mbd109lbaQfefjZIn3EOJlg5PG4cFlGsN_T-DXw8Y/edit#gid=2142794645");
     expect(html).toContain("No results yet"); expect(html).toContain("This session only");
   });
   it.each(AX768_CASES.filter(c => c.id !== "member_note"))("offers search only for case $id", c => {

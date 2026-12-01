@@ -3,12 +3,12 @@
 import asyncio
 from dataclasses import dataclass
 
+from ax_integrations.address_review import address_matches, matching_addresses
 from ax_integrations.google_sheets import SheetsError
-from ax_integrations.sheets_address import address_pattern, normalize_address
 from ax_integrations.sheets_lookup import normalize_person_name
 
 from .as_update import cell_update
-from .information_policy import phone, valid_phone
+from .information_policy import KakaoInformationPlan, phone, valid_phone
 
 
 @dataclass(frozen=True)
@@ -21,7 +21,7 @@ class Layout:
     headers: dict[str, str]
 
 
-# Checked read-only against all three live roster headers on 2026-11-12.
+# Headers on the three configured regional roster tabs.
 LAYOUTS = {
     "울진": Layout(
         "C",
@@ -73,11 +73,11 @@ LAYOUTS = {
         (("J", "K", "L"), ("M", "N", "O"), ("P", "Q", "R"), ("S", "T", "U")),
         {
             "D3": "성명",
-            "G3": "설치주소",
-            "H4": "휴대전화",
+            "G3": "도로명주소",
+            "H3": "휴대전화",
             "E3": "생년월일",
             **{
-                f"{col}4": f"보호자{i} {label}"
+                f"{col}3": f"보호자{i} {label}"
                 for i, cols in enumerate(
                     (
                         ("J", "K", "L"),
@@ -115,10 +115,6 @@ def same_name(a, b):
     return normalize_person_name(a).removesuffix("님") == normalize_person_name(
         b
     ).removesuffix("님")
-
-
-def matches_address(query, value):
-    return bool(address_pattern(query).search(normalize_address(value)))
 
 
 def col_index(col):
@@ -191,29 +187,39 @@ class Table:
         ):
             raise SheetsError("시트 컬럼 구성이 변경되어 중단했습니다.")
 
-    async def find(self, name, information_only=False):
+    async def matching_rows(self, column, matches_value):
         # Scan only names. Addresses/phones for 1,000 rows can exceed the shared
         # 128 KB transport limit, even when the requested person is absent.
         semaphore = asyncio.Semaphore(3)
 
         async def scan(start):
             end = min(start + 999, self.end)
-            column = self.layout.name
             async with semaphore:
                 (values,) = await self.read([f"{column}{start}:{column}{end}"])
             return [
                 start + offset
                 for offset, cells in enumerate(values)
-                if cells and same_name(str(cells[0]), name)
+                if cells and matches_value(str(cells[0]))
             ]
 
-        matches = [
+        return [
             row
             for batch in await gather_reads(
                 *(scan(start) for start in range(self.start, self.end + 1, 1000))
             )
             for row in batch
         ]
+
+    async def find(self, name, information_only=False, *, include_test_prefix=False):
+        def matches_name(value):
+            return same_name(value, name) or (
+                include_test_prefix
+                and "_" not in name
+                and same_name(value, "넥스터_" + name)
+            )
+
+        matches = await self.matching_rows(self.layout.name, matches_name)
+        semaphore = asyncio.Semaphore(3)
         columns = [self.layout.name, self.layout.address, self.layout.phone]
         if information_only:
             columns.append("C")
@@ -225,7 +231,7 @@ class Table:
             result = []
             for row in rows:
                 actual_name = str(values[f"{self.layout.name}{row}"])
-                if not same_name(actual_name, name):
+                if not matches_name(actual_name):
                     raise SheetsError("검색 중 가입자 이름이 변경되어 중단했습니다.")
                 if information_only and str(values[f"C{row}"]).strip() != "정보확인":
                     continue
@@ -268,40 +274,34 @@ class Table:
             raise SheetsError("저장 후 시트 값 또는 대상자 정보가 일치하지 않습니다.")
 
 
-def matching_roster_rows(plan, rows):
-    return [
+async def matching_roster_rows(plan, rows):
+    rows = [
         r
         for r in rows
-        if (not plan.address or matches_address(plan.address, r["address"]))
-        and (not plan.current_phone or phone(plan.current_phone) == phone(r["phone"]))
+        if not plan.current_phone or phone(plan.current_phone) == phone(r["phone"])
     ]
+    if not plan.address:
+        return rows
+    accepted = await matching_addresses(plan.address, [r["address"] for r in rows])
+    return [r for r in rows if r["address"] in accepted]
 
 
-def resolve_roster(plan, rows, as_rows):
-    candidates = matching_roster_rows(plan, rows)
-    # A unique same-name record is sufficient; otherwise use information-confirmation AS evidence.
+async def resolve_roster(plan, candidates, as_rows):
+    """Disambiguate the already filtered roster candidates with AS evidence."""
     if len(candidates) != 1:
-        evidence = [
-            a
-            for a in as_rows
-            if (not plan.address or matches_address(plan.address, a["address"]))
-            and (
-                not plan.current_phone or phone(plan.current_phone) == phone(a["phone"])
-            )
-        ]
-        candidates = [
-            r
-            for r in candidates
+        evidence = await matching_roster_rows(plan, as_rows)
+        supported = []
+        for row in candidates:
             if any(
-                (valid_phone(a["phone"]) and phone(a["phone"]) == phone(r["phone"]))
-                or (
-                    a["address"].strip()
-                    and normalize_address(a["address"])
-                    == normalize_address(r["address"])
-                )
+                valid_phone(a["phone"]) and phone(a["phone"]) == phone(row["phone"])
                 for a in evidence
-            )
-        ]
+            ) or (
+                await matching_addresses(
+                    row["address"], [a["address"] for a in evidence]
+                )
+            ):
+                supported.append(row)
+        candidates = supported
     if len(candidates) != 1:
         raise ValueError(
             "가입자 명부에서 한 행을 특정하지 못했습니다. 주소·기존 가입자 번호를 확인해 주세요."
@@ -309,11 +309,11 @@ def resolve_roster(plan, rows, as_rows):
     return candidates[0]
 
 
-def select_as(rows, roster):
+async def select_as(rows, roster):
     if not rows:
         return []
     if len(rows) == 1 and (
-        normalize_address(rows[0]["address"]) == normalize_address(roster["address"])
+        await address_matches(roster["address"], rows[0]["address"])
         and roster["address"].strip()
     ):
         # Conflicting existing phone is not silently ignored.
@@ -328,10 +328,8 @@ def select_as(rows, roster):
         raise ValueError("동명이인 AS 확인에 필요한 기존 가입자 번호가 없습니다.")
     selected = [r for r in rows if phone(r["phone"]) == phone(roster["phone"])]
     if not selected:
-        if all(
-            valid_phone(r["phone"])
-            and normalize_address(r["address"]) != normalize_address(roster["address"])
-            for r in rows
+        if all(valid_phone(r["phone"]) for r in rows) and not await matching_addresses(
+            roster["address"], [r["address"] for r in rows]
         ):
             return []  # Same-name cases belong to other subscribers.
         raise ValueError("동일 성함의 AS가 있으나 가입자 번호가 일치하지 않습니다.")
@@ -348,6 +346,19 @@ def roster_changes(plan, layout, row, before):
         if old != value:
             changes.append((row, col, value, False))
 
+    if isinstance(plan, KakaoInformationPlan):
+        if plan.new_name:
+            old_name = before[f"{layout.name}{row}"]
+            prefix = (
+                old_name.split("_")[0] + "_"
+                if "_" in old_name and "_" not in plan.new_name
+                else ""
+            )
+            add(layout.name, prefix + plan.new_name)
+        if plan.new_gender:
+            add("F", plan.new_gender)
+        if plan.new_address:
+            add(layout.address, plan.new_address)
     if plan.birthday:
         add(layout.birthday, plan.birthday)
     if plan.new_phone:
@@ -380,11 +391,22 @@ def roster_changes(plan, layout, row, before):
             cols = choices[0]
         else:
             choices = [
-                cols for cols, vals in slots if phone(vals[1]) == phone(g.current_phone)
+                cols
+                for cols, vals in slots
+                if (
+                    phone(vals[1]) == phone(g.current_phone)
+                    if g.current_phone
+                    else bool(g.name) and same_name(vals[0], g.name)
+                )
             ]
             if len(choices) != 1:
-                raise ValueError("교체할 보호자 번호가 한 칸으로 확인되지 않습니다.")
+                raise ValueError("수정할 기존 보호자가 한 칸으로 확인되지 않습니다.")
             cols = choices[0]
+            if any(
+                other != cols and phone(vals[1]) == phone(g.phone)
+                for other, vals in slots
+            ):
+                raise ValueError("다른 보호자에게 동일한 번호가 등록되어 있습니다.")
         for col, value in zip(cols, (g.name, g.phone, g.relationship)):
             if value:
                 add(col, value)
@@ -392,7 +414,13 @@ def roster_changes(plan, layout, row, before):
 
 
 def describe_changes(layout, changes):
-    labels = {layout.birthday: "생년월일", layout.phone: "가입자 전화번호"}
+    labels = {
+        layout.birthday: "생년월일",
+        layout.phone: "가입자 전화번호",
+        layout.name: "이름",
+        layout.address: "주소",
+        "F": "성별",
+    }
     for index, cols in enumerate(layout.guardians, 1):
         labels.update(
             {
