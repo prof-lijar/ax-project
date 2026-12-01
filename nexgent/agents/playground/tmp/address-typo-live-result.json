@@ -1,0 +1,28 @@
+[
+  {
+    "message": "기기분실/이은경/현릉로8길58",
+    "matches": [
+      {
+        "region": "울진",
+        "row": 4015,
+        "address": "헌릉로 8길58",
+        "correction": {
+          "original": "현릉로8길58",
+          "corrected": "헌릉로 8길58",
+          "reason": "현릉로 → 헌릉로 (유사 발음 및 표기 오류)"
+        }
+      }
+    ]
+  },
+  {
+    "message": "기기분실/이은경/헌릉로8길58",
+    "matches": [
+      {
+        "region": "울진",
+        "row": 4015,
+        "address": "헌릉로 8길58",
+        "correction": null
+      }
+    ]
+  }
+]

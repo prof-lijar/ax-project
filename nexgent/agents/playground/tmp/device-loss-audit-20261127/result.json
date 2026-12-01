@@ -1,0 +1,66 @@
+{
+  "mode": "in-memory business records; no live writes",
+  "fixture_receipt_date": "2026-11-23",
+  "message": "기기분실/이은경/헌릉로8길58",
+  "checks": {
+    "parse": true,
+    "workflow_completed": true,
+    "roster_loss_confirmed": false,
+    "inventory_holder_lost": false,
+    "inventory_status_lost": true,
+    "master_name": true,
+    "master_note": true
+  },
+  "actual": {
+    "roster_AH": "분실접수",
+    "inventory_N": "가입자 설치중",
+    "inventory_O": "가입자 분실"
+  },
+  "workflow_result": {
+    "region": "울진",
+    "receipts": {
+      "roster": {
+        "status": "updated",
+        "reason": "시트 값 확인",
+        "rows": [
+          6
+        ],
+        "changes": [
+          "AH",
+          "AI"
+        ],
+        "verified": true
+      },
+      "inventory": {
+        "status": "updated",
+        "reason": "시트 값 확인",
+        "rows": [
+          2
+        ],
+        "changes": [
+          "L",
+          "O",
+          "P",
+          "Q"
+        ],
+        "verified": true
+      },
+      "member": {
+        "status": "updated",
+        "reason": "마스터페이지 저장 확인",
+        "rows": [
+          5
+        ],
+        "changes": [
+          "가입자명",
+          "일반 사항"
+        ],
+        "verified": true
+      }
+    },
+    "subscriber_name": "이은경",
+    "status": "completed",
+    "response": "기기분실 기록을 확인했습니다.",
+    "addressee": "이은경"
+  }
+}

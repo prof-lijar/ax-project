@@ -1,0 +1,67 @@
+{
+  "mode": "address decisions over live-read snapshot; no business writes or new Sheet reads",
+  "roster_evidence": "playground/tmp/address-typo-live-result.json",
+  "live_repeat_limitation": "Repeated full roster reads stopped at Google Sheets HTTP 429",
+  "results": [
+    {
+      "attempt": 1,
+      "input_address": "헌릉로8길58",
+      "matches": [
+        "헌릉로 8길58"
+      ],
+      "correction": null
+    },
+    {
+      "attempt": 1,
+      "input_address": "현릉로8길58",
+      "matches": [
+        "헌릉로 8길58"
+      ],
+      "correction": {
+        "original": "현릉로8길58",
+        "corrected": "헌릉로 8길58",
+        "reason": "현릉로 → 헌릉로 (유사 발음 및 표기 오류)"
+      }
+    },
+    {
+      "attempt": 2,
+      "input_address": "헌릉로8길58",
+      "matches": [
+        "헌릉로 8길58"
+      ],
+      "correction": null
+    },
+    {
+      "attempt": 2,
+      "input_address": "현릉로8길58",
+      "matches": [
+        "헌릉로 8길58"
+      ],
+      "correction": {
+        "original": "현릉로8길58",
+        "corrected": "헌릉로 8길58",
+        "reason": "현릉로 → 헌릉로 (유사 발음 및 표기 오류)"
+      }
+    },
+    {
+      "attempt": 3,
+      "input_address": "헌릉로8길58",
+      "matches": [
+        "헌릉로 8길58"
+      ],
+      "correction": null
+    },
+    {
+      "attempt": 3,
+      "input_address": "현릉로8길58",
+      "matches": [
+        "헌릉로 8길58"
+      ],
+      "correction": {
+        "original": "현릉로8길58",
+        "corrected": "헌릉로 8길58",
+        "reason": "현릉로 → 헌릉로 (유사 발음 및 표기 오류)"
+      }
+    }
+  ]
+}
