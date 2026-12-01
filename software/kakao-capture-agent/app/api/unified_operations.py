@@ -161,6 +161,7 @@ def _parse_unified_result(body):
             receipts = body.get("receipts", {})
             if not isinstance(receipts, dict) or set(receipts) != {
                 "roster",
+                "inventory",
                 "as_update",
                 "member_note",
             }:
@@ -171,9 +172,11 @@ def _parse_unified_result(body):
                     or receipt.get("verified") is not True
                     or not (
                         receipt.get("status") == "updated"
-                        and receipt.get("rows")
-                        or key == "as_update"
+                        and isinstance(receipt.get("rows"), list)
+                        and receipt["rows"]
+                        or key != "member_note"
                         and receipt.get("status") == "skipped"
+                        and receipt.get("rows") == []
                     )
                 ):
                     raise AgentError("AX768 completion lacks verified receipts")

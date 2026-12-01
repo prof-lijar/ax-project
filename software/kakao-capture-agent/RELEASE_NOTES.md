@@ -1,5 +1,13 @@
 Download `VoyagerI-v<VERSION>-windows-x64.exe` from Assets and double-click it on Windows 10/11 (64-bit). Python, uv, and a separate installation step are not required. First launch may take a moment while bundled libraries unpack.
 
+## v0.1.0-rc.58 — 2026-12-01
+
+Completed information updates now accept the server's four verified receipts:
+roster, inventory, AS, and master page. Verified skipped stages, including an
+already-correct subscriber contact, can produce the server's Kakao reply. The
+desktop still rejects missing or unverified completion evidence. Previously
+attempted jobs are not replayed automatically after upgrading.
+
 ## v0.1.0-rc.57 — 2026-11-30
 
 Vision requests now apply mild local contrast and bounded edge sharpening after

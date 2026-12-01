@@ -61,6 +61,63 @@ def client_for(body, requests=None):
     )
 
 
+def completed_information_update():
+    message = "정보수정/가입자연락처/이은경/기양영양길 29/01012346260"
+    reply = ("[자동 확인]\n이은경님 정보수정 완료입니다.\n\n■ 반영 영역\n"
+             "가입자 명부 시트 수정 : 패스\n디바이스 설치 시트 수정 : 패스\n"
+             "AS 시트 기재 : 패스\n마스터페이지 정보 수정 : 완료\n\n감사합니다.")
+    def skipped(reason):
+        return {
+            "status": "skipped", "reason": reason, "rows": [], "changes": [], "verified": True,
+        }
+    body = {
+        "workflow_id": "information_update", "api_version": "1", "status": "completed",
+        "verified": True, "ok": True, "id": "7c9ecf10-a0f6-4ee1-a267-7a011484f6e6",
+        "response": reply, "kakao-reply": reply, "issues": [],
+        "sms": {"should_send": False, "recipients": [], "title": "", "text": ""},
+        "receipts": {
+            "roster": skipped("이미 동일한 정보입니다."),
+            "inventory": skipped("기기 시트 보호자 연락처 수정 대상이 아닙니다."),
+            "as_update": skipped("해당 가입자의 정보확인 AS가 없어 건너뛰었습니다."),
+            "member_note": {
+                "status": "updated", "reason": "기존 기록을 보존하고 일반사항을 기재했습니다.",
+                "rows": [23938],
+                "changes": ["2026-12-01 [현지관리자 방문] 정보확인/가입자 전화번호 01012346260로 수정"],
+                "verified": True,
+            },
+        },
+    }
+    return message, body
+
+
+def test_completed_information_update_with_verified_skips_reaches_kakao_reply(queue):
+    message, body = completed_information_update()
+    ImageReplyQueue(queue)
+    requests = []
+    processor = UnifiedProcessor(OperationJournal(queue), client_for(body, requests))
+    reply = processor.answer(
+        None, IncomingMessage("incoming", message, bubbles=(message,)),
+        "job", threading.Event(),
+    )
+    assert reply == body["kakao-reply"]
+    assert requests == [{"source": "kakao", "workflow_id": "information_update", "message": message}]
+
+
+@pytest.mark.parametrize("invalid", ["missing_inventory", "unverified", "skipped_rows", "skipped_member"])
+def test_information_update_rejects_unverified_completion(invalid):
+    _, body = completed_information_update()
+    if invalid == "missing_inventory":
+        del body["receipts"]["inventory"]
+    elif invalid == "unverified":
+        body["receipts"]["roster"]["verified"] = False
+    elif invalid == "skipped_rows":
+        body["receipts"]["roster"]["rows"] = [4015]
+    else:
+        body["receipts"]["member_note"].update(status="skipped", rows=[])
+    with pytest.raises(AgentError, match="completion lacks verified receipts"):
+        parse_unified_result(body)
+
+
 @pytest.mark.parametrize("workflow", WORKFLOWS)
 @pytest.mark.parametrize("status", FAILURES)
 def test_business_failures_preserve_server_text_and_issues(workflow, status):
