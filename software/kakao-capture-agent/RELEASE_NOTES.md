@@ -6,6 +6,8 @@ VoyagerI recognizes the seven-field `정보수정/보호자추가/...` command a
 
 Locally packaged Windows x64 executable. Unsigned prerelease.
 
+Tall chat screenshots now include a lower-half detail view alongside the full image for incoming-message extraction. In a live sample, the local model still selected an older message and read one name inconsistently.
+
 ## v0.1.0-rc.60 — 2026-12-01
 
 Run Agent's incoming-message vision check starts with a 4,096-token output

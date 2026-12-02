@@ -81,3 +81,20 @@ def test_enlarged_payload_limit_is_checked(frame, monkeypatch):
     monkeypatch.setattr(vision_image, "MAX_IMAGE_BYTES", len(png) + 1)
     with pytest.raises(AgentError, match="Enlarged workflow image"):
         vision_image.vision_image_url(png)
+
+
+def test_tall_chat_detail_keeps_both_bubble_columns():
+    frame = np.zeros((641, 400, 3), dtype=np.uint8)
+    frame[320:, :200] = (80, 120, 160)
+    frame[320:, 200:] = (220, 180, 140)
+    parts = vision_image.chat_image_parts(encode_png(frame), "AFTER")
+
+    def decode(part):
+        data = part["image_url"]["url"].split(",", 1)[1]
+        return cv2.imdecode(np.frombuffer(base64.b64decode(data), np.uint8), cv2.IMREAD_COLOR)
+
+    assert decode(parts[1]).shape == (1282, 800, 3)
+    detail = decode(parts[3])
+    assert detail.shape == (642, 800, 3)
+    np.testing.assert_array_equal(detail[240, 50], frame[440, 25])
+    np.testing.assert_array_equal(detail[240, 750], frame[440, 375])

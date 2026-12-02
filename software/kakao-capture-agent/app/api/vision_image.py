@@ -29,7 +29,7 @@ def enhance_text(frame):
     )
 
 
-def vision_image_url(png):
+def vision_image_url(png, *, lower_detail=False):
     """Enlarge and enhance a full screenshot; keep the source PNG untouched."""
     if len(png) > MAX_IMAGE_BYTES:
         raise AgentError("Workflow image exceeds 20 MiB; make the chat window smaller")
@@ -50,10 +50,39 @@ def vision_image_url(png):
         frame = cv2.imdecode(np.frombuffer(png, dtype=np.uint8), cv2.IMREAD_COLOR)
         if frame is None or frame.shape[:2] != (height, width):
             raise AgentError("Cannot decode workflow screenshot as PNG")
-        enlarged = cv2.resize(frame, (width * 2, height * 2), interpolation=cv2.INTER_CUBIC)
+        if lower_detail:
+            # Keep both bubble columns and the composer for orientation. The
+            # accompanying full frame still supplies history and sender context.
+            frame = frame[height // 2:]
+        enlarged = cv2.resize(
+            frame, (width * 2, frame.shape[0] * 2), interpolation=cv2.INTER_CUBIC
+        )
         prepared = encode_png(enhance_text(enlarged))
     except cv2.error as error:
         raise AgentError("Cannot prepare workflow screenshot for vision") from error
     if len(prepared) > MAX_IMAGE_BYTES:
         raise AgentError("Enlarged workflow image exceeds 20 MiB; make the chat window smaller")
     return "data:image/png;base64," + base64.b64encode(prepared).decode("ascii")
+
+
+
+def chat_image_parts(png, label):
+    parts = [
+        {"type": "text", "text": label},
+        {"type": "image_url", "image_url": {"url": vision_image_url(png)}},
+    ]
+    _, height = struct.unpack(">II", png[16:24])
+    if height >= 640:
+        try:
+            detail = vision_image_url(png, lower_detail=True)
+        except AgentError:
+            return parts
+        parts.extend([
+            {"type": "text", "text": (
+                "Detail view of the lower half of the immediately preceding screenshot. "
+                "Use it to read small characters. It shows the same messages, not new ones. "
+                "Use the full view for bubble boundaries, sender and direction."
+            )},
+            {"type": "image_url", "image_url": {"url": detail}},
+        ])
+    return parts

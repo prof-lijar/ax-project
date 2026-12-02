@@ -8,7 +8,7 @@ from datetime import date
 
 import httpx
 
-from app.api.vision_image import vision_image_url
+from app.api.vision_image import chat_image_parts
 from app.api.workflow_llm import (
     InvalidCompletion,
     LLMSettings,
@@ -159,12 +159,9 @@ class IncomingLLM(WorkflowLLM):
                 "for that bubble is visible; otherwise use an empty string. Never guess a date. "
                 "Use none only when no message is visible. No explanations or code fences."
             )},
-            {"role": "user", "content": [
-                {"type": "text", "text": "STARTUP: inspect only the latest visible chat message"},
-                {"type": "image_url", "image_url": {
-                    "url": vision_image_url(png)
-                }},
-            ]},
+            {"role": "user", "content": chat_image_parts(
+                png, "STARTUP: inspect only the latest visible chat message"
+            )},
         ]
         content = asyncio.run(
             self.run_operation(lambda: self.request(messages, structured=True, cancel=cancel), cancel)
@@ -251,15 +248,7 @@ class IncomingLLM(WorkflowLLM):
             ("BEFORE (already visible; do not answer these old messages)", before),
             ("AFTER (look only for newly appended incoming chat text)", after),
         ):
-            parts += [
-                {"type": "text", "text": label},
-                {
-                    "type": "image_url",
-                    "image_url": {
-                        "url": vision_image_url(png)
-                    },
-                },
-            ]
+            parts.extend(chat_image_parts(png, label))
         if batch == "bubbles":
             message_rule = (
                 "For incoming text, return an array of objects with text and sender, one per "
