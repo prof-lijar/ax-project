@@ -98,3 +98,11 @@ def test_tall_chat_detail_keeps_both_bubble_columns():
     assert detail.shape == (642, 800, 3)
     np.testing.assert_array_equal(detail[240, 50], frame[440, 25])
     np.testing.assert_array_equal(detail[240, 750], frame[440, 375])
+
+
+def test_latest_clipped_bubble_does_not_fall_back_to_older_complete_one():
+    frame = np.zeros((300, 400, 3), dtype=np.uint8)
+    frame[25:75, 32:250] = 255
+    frame[220:, 32:290] = 255
+    png = encode_png(frame)
+    assert vision_image.latest_bubble_views(png) == (png, None)

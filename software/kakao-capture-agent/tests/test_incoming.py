@@ -432,11 +432,30 @@ def test_rearming_uses_new_baseline(watching):
     assert w.service.state == State.WAITING_FOR_MESSAGE
 
 
-def test_auto_action_requires_road_spelling_from_independent_transcription():
-    command = "정보수정/주소/김창복/영덕대게로 103-56/영덕대게로 103-53"
+@pytest.mark.parametrize("startup", [True, False])
+def test_auto_transcribes_only_latest_multiline_bubble(startup):
+    frame = np.zeros((300, 400, 3), np.uint8)
+    frame[30:70, 32:270] = 255
+    frame[160:240, 32:290] = 255
+    for y in (180, 200, 220):
+        cv2.putText(frame, "message", (45, y), 0, .45, (0, 0, 0), 1)
+    png = encode_png(frame)
+    calls = []
+    def server(req):
+        parts = json.loads(req.content)["messages"][-1]["content"]
+        images = [p for p in parts if p["type"] == "image_url"]
+        calls.append(len(images))
+        if len(calls) == 1:
+            return completion({"kind":"incoming", "is_ai":False, "sender":"Kim"})
+        raw = base64.b64decode(images[0]["image_url"]["url"].split(",")[1])
+        crop = cv2.imdecode(np.frombuffer(raw, np.uint8), cv2.IMREAD_COLOR)
+        expected = cv2.resize(frame[155:245,27:295], None, fx=3, fy=3,
+                              interpolation=cv2.INTER_LANCZOS4)
+        np.testing.assert_array_equal(crop, expected)
+        return httpx.Response(200, json={"choices":[{"finish_reason":"stop",
+                              "message":{"content":"first line\nsecond line"}}]})
     llm = IncomingLLM(LLMSettings("https://llm.test", "vision", 5), "key",
-                      httpx.MockTransport(lambda req: completion({"extracted_text": command})))
-    png = encode_png(np.zeros((80, 200, 3), dtype=np.uint8))
-    llm.verify_action_text(png, (command,), threading.Event())
-    with pytest.raises(IncomingAnalysisError, match="differs"):
-        llm.verify_action_text(png, (command.replace("대게", "대개"),), threading.Event())
+                      httpx.MockTransport(server))
+    result = llm.read_latest_bubble(png, png, startup, threading.Event())
+    assert result.text == "first line\nsecond line"
+    assert calls == [1 if startup else 2, 1]

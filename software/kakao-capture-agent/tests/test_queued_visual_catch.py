@@ -52,8 +52,10 @@ def watching(config, queue, region):
     )
 
     class LLM:
-        def verify_action_text(self, png, bubbles, cancel):
-            pass
+        def read_latest_bubble(self, before, after, startup, cancel):
+            if startup:
+                return self.classify_latest(after, cancel)
+            return self.classify(before, after, cancel, batch="bubbles")
 
         def classify(self, before, after, cancel, *, batch):
             assert batch

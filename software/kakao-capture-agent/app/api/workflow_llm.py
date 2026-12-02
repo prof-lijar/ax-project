@@ -1,6 +1,7 @@
 """Bounded, cancellable OpenAI-compatible image extraction and test summarization."""
 
 import asyncio
+import base64
 import ipaddress
 import json
 import os
@@ -9,7 +10,7 @@ from urllib.parse import urlsplit
 
 import httpx
 
-from app.api.vision_image import vision_image_url
+from app.api.vision_image import latest_bubble_views
 from app.models import AgentError, Cancelled
 from app.utils.windows import get_token
 
@@ -170,6 +171,9 @@ class WorkflowLLM:
             raise InvalidCompletion("malformed LLM completion") from None
 
     async def transcribe_visible(self, client, png, cancel):
+        _, crop = latest_bubble_views(png)
+        if crop is None:
+            raise AgentError("No complete message bubble found in the selected region")
         extraction = await self.completion(
             client,
             [
@@ -195,7 +199,7 @@ class WorkflowLLM:
                         {
                             "type": "image_url",
                             "image_url": {
-                                "url": vision_image_url(png)
+                                "url": "data:image/png;base64," + base64.b64encode(crop).decode("ascii")
                             },
                         },
                     ],

@@ -86,3 +86,37 @@ def chat_image_parts(png, label):
             {"type": "image_url", "image_url": {"url": detail}},
         ])
     return parts
+
+
+def latest_bubble_views(png):
+    """Return a marked context frame and a separate crop of one whole light bubble."""
+    import cv2
+    import numpy as np
+    from app.capture.screen_capture import encode_png
+
+    if len(png) < 24 or len(png) > MAX_IMAGE_BYTES or png[:8] != b"\x89PNG\r\n\x1a\n":
+        raise AgentError("Invalid chat screenshot")
+    width, height = struct.unpack(">II", png[16:24])
+    if not 0 < width * height <= MAX_SOURCE_PIXELS:
+        raise AgentError("Invalid chat screenshot dimensions")
+    frame = cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)
+    if frame is None or frame.shape[:2] != (height, width):
+        raise AgentError("Cannot decode chat screenshot")
+    gray = cv2.cvtColor(frame, cv2.COLOR_BGR2GRAY)
+    _, _, stats, _ = cv2.connectedComponentsWithStats((gray > 240).astype(np.uint8))
+    boxes = [(x, y, w, h) for x, y, w, h, area in stats[1:].tolist()
+             if 0 <= x < width // 2
+             and 24 <= w < width * .94 and h >= 16 and area >= w*h*.45]
+    if not boxes:
+        return png, None
+    x, y, w, h = max(boxes, key=lambda b: b[1]+b[3])
+    if x == 0 or y == 0 or x + w >= width or y + h >= height:
+        return png, None
+    crop = frame[max(0, y-5):y+h+5, max(0, x-5):x+w+5]
+    scale = min(3, (MAX_SOURCE_PIXELS / (crop.shape[0]*crop.shape[1]))**.5)
+    enlarged = cv2.resize(crop, None, fx=scale, fy=scale, interpolation=cv2.INTER_LANCZOS4)
+    detail = encode_png(enlarged)
+    if len(detail) > MAX_IMAGE_BYTES:
+        return png, None
+    cv2.rectangle(frame, (max(0,x-3),max(0,y-3)), (x+w+2,y+h+2), (255,0,255), 2)
+    return encode_png(frame), detail

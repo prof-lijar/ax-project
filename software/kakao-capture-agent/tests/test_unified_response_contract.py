@@ -248,7 +248,7 @@ def test_http_execution_is_linked_to_exact_sent_text_and_observation(watching, s
                            w.service.stop_input, lambda _: None, w.logs.append, activity=w.logs.append)
     flow.processor_factory = lambda: UnifiedProcessor(flow.journal, client, w.logs.append)
     flow.llm_factory = lambda _: SimpleNamespace(
-        verify_action_text=lambda *a: None,
+        read_latest_bubble=lambda *a: IncomingMessage("incoming", MESSAGE, bubbles=(MESSAGE,)),
         classify_latest=lambda *a: IncomingMessage("incoming", MESSAGE, bubbles=(MESSAGE,))
     )
     flow.clock = lambda: w.now[0]
