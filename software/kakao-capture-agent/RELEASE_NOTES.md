@@ -1,5 +1,11 @@
 Download `VoyagerI-v<VERSION>-windows-x64.exe` from Assets and double-click it on Windows 10/11 (64-bit). Python, uv, and a separate installation step are not required. First launch may take a moment while bundled libraries unpack.
 
+## v0.1.0-rc.61 — 2026-12-02
+
+VoyagerI recognizes the seven-field `정보수정/보호자추가/...` command and validates guardian SMS instructions against the phone number supplied in that command. The server must also support this command form.
+
+Locally packaged Windows x64 executable. Unsigned prerelease.
+
 ## v0.1.0-rc.60 — 2026-12-01
 
 Run Agent's incoming-message vision check starts with a 4,096-token output

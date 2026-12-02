@@ -211,13 +211,20 @@ class UnifiedOperationsClient(OperationsClient):
         sms = body.get("sms")
         if isinstance(sms, dict) and sms.get("should_send") and body["workflow_id"] != INSTALLATION:
             fields = [s.strip() for s in payload["message"].split("/")]
+            guardian_addition = len(fields) == 6 and compact(fields[0]) == "보호자추가"
+            nested_guardian_addition = (
+                len(fields) == 7
+                and compact(fields[0]) == "정보수정"
+                and compact(fields[1]) == "보호자추가"
+            )
             if (payload.get("source") != "kakao" or body["workflow_id"] != "information_update"
                     or payload["workflow_id"] not in {"information_update", "auto"} or not result.completed
-                    or compact(fields[0]) != "보호자추가" or len(fields) != 6):
+                    or not (guardian_addition or nested_guardian_addition)):
                 raise AgentError("Unexpected guardian notification for this request")
-            number = re.sub(r"\D", "", fields[4])
+            supplied_phone = fields[5] if nested_guardian_addition else fields[4]
+            number = re.sub(r"\D", "", supplied_phone)
             if (sms["should_send"] is not True or sms.get("recipients") != [number]
-                    or not re.fullmatch(r"[0-9() +.\-]+", fields[4])
+                    or not re.fullmatch(r"[0-9() +.\-]+", supplied_phone)
                     or not re.fullmatch(r"010[0-9]{8}", number)
                     or not all(isinstance(sms.get(k), str) and sms[k].strip() and len(sms[k]) <= limit
                                for k, limit in (("title", 100), ("text", 3000)))):

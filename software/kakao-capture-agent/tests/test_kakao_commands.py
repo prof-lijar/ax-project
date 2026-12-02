@@ -27,9 +27,13 @@ DATE = "2026-11-20"
     [
         ("정보수정/가상인/가상길 1/01000000001", "information_update"),
         ("정보수정/생년월일/가상인/가상길 1/83.01.09", "information_update"),
+        ("정보수정/가입자연락처/가상인/가상길 1/01000000001", "information_update"),
+        ("정보수정/보호자연락처/가상보호/가상길 1/01000000001", "information_update"),
         ("정보수정/이름/가상인/가상길 1/가상림", "information_update"),
         ("정보수정/성별/가상인/가상길 1/여성", "information_update"),
         ("정보수정/주소/가상인/새길 2", "information_update"),
+        ("정보수정/주소/가상인/가상길 1/새길 2", "information_update"),
+        ("정보수정/보호자추가/가상인/가상길 1/가상보호/01000000001/딸", "information_update"),
         (GUARDIAN, "information_update"),
         (GUARDIAN.replace("추가", "수정"), "information_update"),
         ("기기교체/가상인/가상길 1/00001234", "device_replacement"),

@@ -135,6 +135,27 @@ def test_auto_keyword_request_accepts_server_resolved_information_update():
     assert client.parse_run_result(body, request).response == body["kakao-reply"]
 
 
+def test_prefixed_guardian_addition_accepts_only_the_requested_sms_number():
+    _, body = completed_information_update()
+    body["sms"] = {
+        "should_send": True,
+        "recipients": ["01027859325"],
+        "title": "안내",
+        "text": "앱 설치 안내",
+    }
+    request = {
+        "source": "kakao",
+        "workflow_id": "information_update",
+        "message": "정보수정/보호자추가/박정희/시청로 139/강윤정/010-2785-9325/작은딸",
+    }
+    client = UnifiedOperationsClient(OperationsSettings("https://example.test", "admin"), "test")
+    accepted = client.parse_run_result(body, request)
+    assert accepted.sms == body["sms"]
+    body["sms"]["recipients"] = ["01099999999"]
+    with pytest.raises(AgentError, match="Invalid guardian addition SMS"):
+        client.parse_run_result(body, request)
+
+
 @pytest.mark.parametrize("invalid", ["missing_inventory", "unverified", "skipped_rows", "skipped_member"])
 def test_information_update_rejects_unverified_completion(invalid):
     _, body = completed_information_update()

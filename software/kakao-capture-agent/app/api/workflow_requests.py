@@ -13,7 +13,7 @@ ACTION_KEYWORDS = {alias: action for action, aliases in ACTIONS.items() for alia
 
 INSTALLATION = "new_installation"
 CHAT_COMMANDS = {
-    "정보수정": ("information_update", (4, 5)),
+    "정보수정": ("information_update", (4, 5, 7)),
     "정보변경": ("information_update", (4, 5)),
     "정보확인&수정": ("information_update", (4, 5)),
     "보호자추가": ("information_update", (6,)),
@@ -32,7 +32,17 @@ def kakao_command(message, sender="", received_date=""):
     if not isinstance(message, str) or len(message.strip().splitlines()) != 1:
         return None
     fields = unicodedata.normalize("NFKC", message).strip().split("/")
-    actions = [compact(field) for field in fields if compact(field) in CHAT_COMMANDS]
+    nested_guardian_add = (
+        len(fields) == 7
+        and compact(fields[0]) == "정보수정"
+        and compact(fields[1]) == "보호자추가"
+    )
+    actions = [
+        compact(field)
+        for index, field in enumerate(fields)
+        if compact(field) in CHAT_COMMANDS
+        and not (nested_guardian_add and index == 1)
+    ]
     if len(actions) != 1:
         return None
     action = actions[0]
