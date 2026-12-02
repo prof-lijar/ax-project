@@ -37,29 +37,37 @@ def completion(body):
     )
 
 
+def plain_completion(text):
+    return httpx.Response(200, json={"choices": [{"finish_reason": "stop", "message": {"content": text}}]})
+
+
 @pytest.mark.parametrize("kind,is_ai,expected", [
     ("incoming", False, "incoming"), ("outgoing", False, "outgoing"),
     ("incoming", True, "outgoing"), ("uncertain", False, "uncertain"),
 ])
-def test_startup_uses_one_snapshot_and_validates_direction(frame, kind, is_ai, expected):
-    png = encode_png(frame)
+def test_startup_uses_one_snapshot_and_validates_direction(bubble_frame, kind, is_ai, expected):
+    from app.api.vision_image import latest_bubble_views
+    png = encode_png(bubble_frame)
+    marked, crop = latest_bubble_views(png)
 
     def api(request):
         data = json.loads(request.content)
-        images = [part["image_url"]["url"] for part in data["messages"][1]["content"]
-                  if part["type"] == "image_url"]
-        assert len(images) == 1
-        sent = cv2.imdecode(np.frombuffer(base64.b64decode(images[0].split(",")[1]), dtype=np.uint8), cv2.IMREAD_COLOR)
-        assert sent.shape == (frame.shape[0] * 2, frame.shape[1] * 2, 3)
+        images = [base64.b64decode(p["image_url"]["url"].split(",")[1])
+                  for p in data["messages"][-1]["content"] if p["type"] == "image_url"]
+        if len(data["messages"]) == 1:
+            assert expected == "incoming" and images == [crop]
+            return plain_completion("Hello")
+        assert images == [marked]
         assert data["response_format"] == {"type": "json_object"}
-        return completion(dict(kind=kind, text="위치조정/이은경/헌릉로8길58", sender="", is_ai=is_ai))
+        return completion(dict(kind=kind, sender="", is_ai=is_ai))
 
     llm = IncomingLLM(LLMSettings("https://llm.test", "vision", 5), "key", httpx.MockTransport(api))
     assert llm.classify_latest(png, threading.Event()).kind == expected
 
 
 @pytest.mark.parametrize("batch", [False, True])
-def test_two_images_then_one_prefixed_answer(frame, batch):
+def test_two_images_then_one_prefixed_answer(bubble_frame, batch):
+    frame = bubble_frame
     before, after = encode_png(frame), encode_png(255 - frame)
     requests = []
 
@@ -70,7 +78,7 @@ def test_two_images_then_one_prefixed_answer(frame, batch):
         if len(requests) == 1:
             assert data["response_format"] == {"type": "json_object"}
             system = data["messages"][0]["content"]
-            assert ("include all new readable incoming" in system) == batch
+            assert "latest visible participant message bubble" in system
             images = [
                 part["image_url"]["url"]
                 for part in data["messages"][1]["content"]
@@ -79,10 +87,15 @@ def test_two_images_then_one_prefixed_answer(frame, batch):
             assert len(images) == 2
             for url in images:
                 sent = cv2.imdecode(np.frombuffer(base64.b64decode(url.split(",")[1]), dtype=np.uint8), cv2.IMREAD_COLOR)
-                assert sent.shape == (frame.shape[0] * 2, frame.shape[1] * 2, 3)
+                assert sent.shape == frame.shape
             return completion(
                 dict(kind="incoming", text="2 더하기 2는?", sender="테스트", is_ai=False)
             )
+        if len(requests) == 2:
+            from app.api.vision_image import latest_bubble_views
+            url = data["messages"][0]["content"][1]["image_url"]["url"]
+            assert base64.b64decode(url.split(",")[1]) == latest_bubble_views(after)[1]
+            return plain_completion("2 더하기 2는?")
         assert json.loads(data["messages"][1]["content"])["message"] == "2 더하기 2는?"
         assert "response_format" not in data
         return completion({"reply": "[AI] [AI] 4입니다."})
@@ -95,7 +108,7 @@ def test_two_images_then_one_prefixed_answer(frame, batch):
     incoming = llm.classify(before, after, threading.Event(), batch=batch)
     assert incoming.kind == "incoming"
     assert llm.answer(incoming, threading.Event()) == "[AI] 4입니다."
-    assert len(requests) == 2
+    assert len(requests) == 3
 
 
 @pytest.mark.parametrize(
@@ -181,11 +194,11 @@ def test_structured_output_falls_back_only_once_when_explicitly_unsupported(fram
         requests.append(body)
         if "response_format" in body:
             return httpx.Response(422, json={"error": "response_format is unsupported"})
-        return completion(dict(kind="incoming", text="Hello", sender="", is_ai=False))
+        return completion(dict(kind="outgoing", text="Hello", sender="", is_ai=False))
 
     llm = IncomingLLM(LLMSettings("https://llm.test", "vision", 5), "key", httpx.MockTransport(api))
     for _ in range(2):
-        assert llm.classify(encode_png(frame), encode_png(255 - frame), threading.Event()).kind == "incoming"
+        assert llm.classify(encode_png(frame), encode_png(255 - frame), threading.Event()).kind == "outgoing"
     assert len(requests) == 3
     assert ["response_format" in r for r in requests] == [True, False, False]
 

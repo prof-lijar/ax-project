@@ -26,7 +26,7 @@ RESPONSE = "[자동 확인]\n기기 신호 확인 완료입니다.\n내용 기�
 
 
 @pytest.fixture
-def image_test(config, queue, frame, monkeypatch):
+def image_test(config, queue, bubble_frame, monkeypatch):
     config.target = None
     config.llm_url, config.llm_model, config.llm_supports_vision = (
         "https://llm.test/v1",
@@ -72,6 +72,8 @@ def image_test(config, queue, frame, monkeypatch):
                 service.command("stop")
             text = state.message if state.actionable else "안녕하세요"
             content = {"kind": state.kind, "text": text, "sender": "Tester", "is_ai": False}
+            if len(body["messages"]) == 1:
+                content = text
         else:
             source = json.loads(user)
             content = (
@@ -94,7 +96,7 @@ def image_test(config, queue, frame, monkeypatch):
         return httpx.Response(
             200,
             json={
-                "choices": [{"message": {"content": json.dumps(content)}, "finish_reason": "stop"}]
+                "choices": [{"message": {"content": content if isinstance(content, str) else json.dumps(content)}, "finish_reason": "stop"}]
             },
         )
 
@@ -138,7 +140,7 @@ def image_test(config, queue, frame, monkeypatch):
         queue=queue,
         service=service,
         workflow=workflow,
-        png=encode_png(frame),
+        png=encode_png(bubble_frame),
         state=state,
         llm_calls=llm_calls,
         api_calls=api_calls,
@@ -198,7 +200,7 @@ def test_image_test_uses_unified_api_and_only_displays_exact_response(image_test
             "confirmed_name": None,
         }
     ]
-    assert len(t.llm_calls) == 1  # Only the screenshot needs a model call for a complete command.
+    assert len(t.llm_calls) == 2  # Direction check followed by crop transcription.
     assert t.service.state == State.STOPPED and t.service.stop_input.is_set()
     assert t.config.target is None and t.config.selection is None
     with t.queue.connect() as db:
@@ -257,7 +259,7 @@ def test_unsupported_incoming_message_displays_no_action(image_test):
     t.state.actionable = False
     t.service.dispatch(("image_test", t.png))
     assert not t.api_calls
-    assert len(t.llm_calls) == 1
+    assert len(t.llm_calls) == 2
     assert "No workflow executed" in t.output[-1]
 
 
@@ -284,7 +286,7 @@ def test_image_registration_uses_complete_form_once_without_notifications(image_
     assert t.output[-1] == t.state.api_result["kakao-reply"]
     with pytest.raises(AgentError, match="already processed"):
         t.service.dispatch(("image_test", t.png))
-    assert t.extracted[-1] == FORM and len(t.llm_calls) == 1
+    assert t.extracted[-1] == FORM and len(t.llm_calls) == 2
     assert t.api_calls == [{"workflow_id": "new_installation", "message": FORM}]
 
 
@@ -308,7 +310,7 @@ def test_repeating_image_after_restart_blocks_old_result_and_never_claims_live_j
     )
     with pytest.raises(AgentError, match="already processed"):
         restarted.run(t.png)
-    assert len(t.api_calls) == 1 and len(t.llm_calls) == 1
+    assert len(t.api_calls) == 1 and len(t.llm_calls) == 2
     assert jobs.claim("live-chat")["job_id"] == live_id
 
 
