@@ -51,7 +51,10 @@ class KeywordVisualCatchWorkflow(QueuedVisualCatchWorkflow):
             incoming = llm.classify(before, after, cancel, batch="bubbles")
         if incoming.kind == "uncertain":
             raise IncomingAnalysisError("Unclear message", category="ambiguous direction")
-        return self.matching_incoming(llm, incoming, startup, cancel)
+        matched = self.matching_incoming(llm, incoming, startup, cancel)
+        if matched:
+            llm.verify_action_text(after, matched.bubbles, cancel)
+        return matched
 
     def screen(self, llm, before, after, startup, cancel):
         for attempt in range(1, self.jobs.max_analysis_attempts + 1):

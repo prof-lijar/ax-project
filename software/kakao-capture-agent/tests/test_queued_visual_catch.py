@@ -52,6 +52,9 @@ def watching(config, queue, region):
     )
 
     class LLM:
+        def verify_action_text(self, png, bubbles, cancel):
+            pass
+
         def classify(self, before, after, cancel, *, batch):
             assert batch
             check_cancel(cancel)

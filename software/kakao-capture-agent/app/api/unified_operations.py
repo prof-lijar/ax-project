@@ -217,9 +217,14 @@ class UnifiedOperationsClient(OperationsClient):
                 and compact(fields[0]) == "정보수정"
                 and compact(fields[1]) == "보호자추가"
             )
+            guardian_contact = (
+                len(fields) == 5
+                and compact(fields[0]) == "정보수정"
+                and compact(fields[1]) == "보호자연락처"
+            )
             if (payload.get("source") != "kakao" or body["workflow_id"] != "information_update"
                     or payload["workflow_id"] not in {"information_update", "auto"} or not result.completed
-                    or not (guardian_addition or nested_guardian_addition)):
+                    or not (guardian_addition or nested_guardian_addition or guardian_contact)):
                 raise AgentError("Unexpected guardian notification for this request")
             supplied_phone = fields[5] if nested_guardian_addition else fields[4]
             number = re.sub(r"\D", "", supplied_phone)

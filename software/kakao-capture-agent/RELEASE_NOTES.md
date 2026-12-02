@@ -1,5 +1,13 @@
 Download `VoyagerI-v<VERSION>-windows-x64.exe` from Assets and double-click it on Windows 10/11 (64-bit). Python, uv, and a separate installation step are not required. First launch may take a moment while bundled libraries unpack.
 
+## v0.1.0-rc.62 — 2026-12-02
+
+Run Agent checks incoming action text against a second vision transcription before queuing it. Disagreements trigger a retry and can hold the action. Both reads can still share an OCR error.
+
+Verified guardian contact updates can deliver their Kakao reply when the server requests a guardian SMS and the recipient matches the supplied number.
+
+Unsigned Windows x64 prerelease.
+
 ## v0.1.0-rc.61 — 2026-12-02
 
 VoyagerI recognizes the seven-field `정보수정/보호자추가/...` command and validates guardian SMS instructions against the phone number supplied in that command. The server must also support this command form.

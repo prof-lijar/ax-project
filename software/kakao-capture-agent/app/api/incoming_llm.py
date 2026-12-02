@@ -130,6 +130,20 @@ def parse_incoming(content, *, batch=False):
 
 
 class IncomingLLM(WorkflowLLM):
+    def verify_action_text(self, png, bubbles, cancel):
+        async def verify():
+            async with httpx.AsyncClient(timeout=self.settings.timeout, transport=self.transport,
+                                         follow_redirects=False, trust_env=False) as client:
+                transcript = await self.transcribe_visible(client, png, cancel)
+            # Kakao wraps long commands across display lines. Only whitespace
+            # may differ between the independent reads.
+            visible = "".join(transcript.split())
+            for bubble in bubbles:
+                if "".join(bubble.split()) not in visible:
+                    raise IncomingAnalysisError("Action text differs between OCR reads",
+                                                category="OCR transcription disagreement")
+        asyncio.run(self.run_operation(verify, cancel))
+
     def classify_latest(self, png, cancel):
         """Inspect one startup snapshot; do not manufacture a before/after change."""
         if len(png) > 20 * 1024**2:

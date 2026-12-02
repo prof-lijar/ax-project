@@ -135,7 +135,11 @@ def test_auto_keyword_request_accepts_server_resolved_information_update():
     assert client.parse_run_result(body, request).response == body["kakao-reply"]
 
 
-def test_prefixed_guardian_addition_accepts_only_the_requested_sms_number():
+@pytest.mark.parametrize("message", [
+    "정보수정/보호자추가/박정희/시청로 139/강윤정/010-2785-9325/작은딸",
+    "정보수정/보호자연락처/가상인/가상길 15/010-2785-9325",
+])
+def test_guardian_notification_accepts_only_the_requested_sms_number(message):
     _, body = completed_information_update()
     body["sms"] = {
         "should_send": True,
@@ -146,7 +150,7 @@ def test_prefixed_guardian_addition_accepts_only_the_requested_sms_number():
     request = {
         "source": "kakao",
         "workflow_id": "information_update",
-        "message": "정보수정/보호자추가/박정희/시청로 139/강윤정/010-2785-9325/작은딸",
+        "message": message,
     }
     client = UnifiedOperationsClient(OperationsSettings("https://example.test", "admin"), "test")
     accepted = client.parse_run_result(body, request)
@@ -244,6 +248,7 @@ def test_http_execution_is_linked_to_exact_sent_text_and_observation(watching, s
                            w.service.stop_input, lambda _: None, w.logs.append, activity=w.logs.append)
     flow.processor_factory = lambda: UnifiedProcessor(flow.journal, client, w.logs.append)
     flow.llm_factory = lambda _: SimpleNamespace(
+        verify_action_text=lambda *a: None,
         classify_latest=lambda *a: IncomingMessage("incoming", MESSAGE, bubbles=(MESSAGE,))
     )
     flow.clock = lambda: w.now[0]

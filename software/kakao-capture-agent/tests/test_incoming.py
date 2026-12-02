@@ -430,3 +430,13 @@ def test_rearming_uses_new_baseline(watching):
     w.service.poll_incoming()
     assert len(w.comparisons) == 1 and w.sent == ["[AI] 4"]
     assert w.service.state == State.WAITING_FOR_MESSAGE
+
+
+def test_auto_action_requires_road_spelling_from_independent_transcription():
+    command = "정보수정/주소/김창복/영덕대게로 103-56/영덕대게로 103-53"
+    llm = IncomingLLM(LLMSettings("https://llm.test", "vision", 5), "key",
+                      httpx.MockTransport(lambda req: completion({"extracted_text": command})))
+    png = encode_png(np.zeros((80, 200, 3), dtype=np.uint8))
+    llm.verify_action_text(png, (command,), threading.Event())
+    with pytest.raises(IncomingAnalysisError, match="differs"):
+        llm.verify_action_text(png, (command.replace("대게", "대개"),), threading.Event())
