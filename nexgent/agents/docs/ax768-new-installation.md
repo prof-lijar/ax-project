@@ -210,6 +210,21 @@ repeat requests. Registration and shared address-typo regression suites are
 included. A read-only live smoke test uses a public city-hall address, never
 subscriber contact data.
 
+## Kakao Maps transient no-results retry (2026-12-02)
+
+The shared address search for new installation and information updates now
+confirms a visible Kakao Maps "no results" state with up to two identical
+queries in fresh pages before returning a missing-address error. No results on
+all three attempts still blocks; incomplete, ambiguous and failed searches keep
+their existing errors. The retry is read-only, bounded by the existing 45-second
+browser deadline, and does not relax building-number or locality checks.
+
+Regression tests cover one or two transient no-results states followed by a
+valid address, and persistent no-results after three pages. The focused address
+suite passed locally. A production server restart or deployment is needed to
+activate this server-side change; no live subscriber update was run during
+validation.
+
 ## Map-derived region and address (2026-11-30)
 
 The operator clarified that Update log No. 16 requires entering the supplied

@@ -126,6 +126,11 @@ def fleet(config, queue, region, monkeypatch):
             marker = int(cv2.imdecode(np.frombuffer(png, np.uint8), cv2.IMREAD_COLOR)[0, 0, 0])
             return IncomingMessage("incoming", f"위치조정/Person{marker}/Road{marker}")
 
+        def read_latest_bubble(self, before, after, startup, cancel):
+            if startup:
+                return self.classify_latest(after, cancel)
+            return self.classify(before, after, cancel, batch="bubbles")
+
         def classify_latest(self, png, cancel):
             return self.incoming(png, cancel)
 

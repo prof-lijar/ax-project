@@ -32,6 +32,13 @@ def frame():
     return np.random.default_rng(3).integers(0, 256, (100, 80, 3), dtype=np.uint8)
 
 
+@pytest.fixture
+def bubble_frame(frame):
+    frame[30:55, 10:50] = 255
+    frame[60:85, 10:50] = 0
+    return frame
+
+
 @pytest.fixture(scope="session")
 def qt_app():
     import os

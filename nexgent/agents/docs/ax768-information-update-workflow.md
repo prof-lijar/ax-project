@@ -1,10 +1,172 @@
 # AX768 information-confirmation and update workflow
 
+## New-address live review before writes (2026-12-02)
+
+The five-field address command still preserves the submitted new value during
+parsing. Before the roster write, the workflow searches that value in Kakao Maps
+and requires one compatible building. A different road spelling needs one
+structured LLM typo verdict grounded in the live map results. The reviewed
+address is then used for both roster and Master, and the reply shows the
+submitted and selected strings. Uncertain results block before either write.
+See the [implementation record](../../docs/08-implementation/ax768-information-new-address-verification.md).
+
+## Field-first Kakao command format (2026-12-02)
+
+The first field is `정보수정`; the second identifies the requested edit. These
+are the canonical single-edit commands:
+
+| Edit | Command |
+| --- | --- |
+| Subscriber contact | `정보수정/가입자연락처/가입자/가입자주소/새 연락처` |
+| Guardian contact | `정보수정/보호자연락처/보호자/가입자주소/새 연락처` |
+| Birthday | `정보수정/생년월일/가입자/가입자주소/생년월일` |
+| Subscriber name | `정보수정/이름/가입자/가입자주소/바뀐 이름` |
+| Gender | `정보수정/성별/가입자/가입자주소/성별` |
+| Address | `정보수정/주소/가입자/가입자주소/새 주소` |
+| Guardian addition | `정보수정/보호자추가/가입자/가입자주소/보호자 이름/보호자 연락처/관계` |
+
+The address before the new value is the subscriber's current address and
+selects the existing roster and Master identity. Guardian contact uses the
+guardian's name in its third field; guardian addition uses the subscriber's
+name there. The graph maps each form into the established roster, inventory,
+AS and Master steps, including identity rechecks, readbacks and the verified
+guardian guide SMS gate. Older supported forms still enter the same steps.
+
+The reported `정보수정/주소/이은경/기양영양길 29/현릉로8길58` now parses with
+`기양영양길 29` as the old address and the last field as the requested new
+address. Parsing preserves the literal new address; it does not correct a
+possibly misspelled road name. The operation was not submitted to live records.
+
+## Information-update scenario tab (2026-12-01)
+
+The [eight-case instruction tab](https://docs.google.com/spreadsheets/d/1zZ_WY1MzgEaY8f4HzaUbKy-ySVxug6lkGQrsBqGSS10/edit?gid=765403971#gid=765403971)
+is the source for the Kakao information-update paths. Subscriber contact,
+birthday, name, gender and address edit the matched regional roster and their
+corresponding Master profile fields. The roster destination for a subscriber
+contact depends on whether the new number starts with `010`.
+
+Guardian contact commands use the guardian's name and the subscriber's old
+address. The workflow finds one roster guardian slot under that address, then
+checks the matched subscriber and guardian link in Master before writing. It
+updates that slot's contact; matching installation inventory rows use H
+(subscriber), I (guardian) and K (contact), with old-contact checks. Master
+guardian `mobile` is updated and reread. A verified change returns the region
+specific guardian guide SMS for the new number. Inventory has its own receipt
+between roster and AS. Missing or conflicting identity evidence stops the run;
+an uncertain write is reported and never retried automatically.
+When a longer subscriber request maps a label to one checked guardian contact
+or relationship column, it enters the same cross-system path using the pinned
+guardian name in that slot.
+
+`보호자관계수정/<보호자>/<기존주소>/<새관계>` uses the same guardian identity check,
+edits that slot's relationship, and updates the existing Master guardian-ward
+link. `보호자 추가/<가입자>/<기존주소>/<보호자>/<연락처>/<관계>` accepts the tab's
+name-before-address order, as well as the older address-before-name form.
+New roster guardians use slot 2 in 울진/영덕, then slot 2 or 3 in 광명. When those
+slots are occupied, the roster is left as it is and verified Master registration
+continues. The guide SMS is released only after verified Master registration.
+
+The dispatcher and graph accept multiple explicit field/value pairs and
+header-backed labels for other roster columns. Those edits are checked against
+the selected roster's actual headers and stored in Master history; only fields
+with defined Master and inventory behavior update those systems.
+
+## Multi-field header-grounded requests (2026-12-01)
+
+The workflow now accepts up to six field/value edits after one subscriber name
+and existing address, either as slash pairs or as subsequent `항목: 새 값` lines.
+For example:
+
+```text
+정보수정/이은경/기양영양길 29
+가입자 연락처: 01012346260
+생년월일: 96.06.26
+성별: 남성
+```
+
+The backend passes the complete request through. Familiar subscriber fields
+use typed validation. For any other label, the agent reads the selected
+regional roster's actual row-3/row-4 headers, then chooses one of those
+header-backed columns from the request label and value. It never invents a
+value or column. Duplicate mappings, missing/ambiguous choices, formula cells,
+header changes and row changes block the write. Every selected row cell is read
+back after the batch. Existing numeric cells require a numeric replacement and
+keep a numeric Sheets value; formula cells are never overwritten. The edited
+fields appear in the Master history note;
+subscriber name, address, mobile, birthday and gender also update their Master
+profile fields with readback. Other roster columns do not imply an arbitrary
+Master API field.
+
+Read-only checks and synthetic tests cover the long syntax, multiple fields,
+live header composition, a header-mapped extra column and Master profile
+updates. No live subscriber data was changed.
+
+## Semantic field labels and Master contact (2026-12-01)
+
+`정보수정/가입자연락처/이은경/기양영양길 29/01012346260` previously stopped
+at the backend's fixed field-label list with a generic format reply. The
+dispatcher now accepts bounded field labels and leaves field interpretation
+to the information graph. Familiar subscriber labels resolve without a model;
+other labels are matched against actual headers after subscriber lookup, with
+one bounded, tool-free model review when needed. The selected column must
+exist in the checked roster; the model cannot invent a sheet or value. The
+given address is compatible with
+the stored `매화면 기양영양길 29` under the shared road-address matcher.
+
+Subscriber contact now updates both the roster phone column and Master
+`mobile` (formatted with hyphens) plus its note. The previous roster phone
+must match the old Master number or already equal the requested number, which
+supports a roster-only partial correction. Master identity and old phone are
+rechecked immediately before one update request; the new phone and note are
+read back. Missing, conflicting and unverified values block completion.
+Numbers beginning `010` use the regional subscriber mobile column (울진/영덕 O,
+광명 H); other valid phone numbers use the checked 집전화 column (울진/영덕 P,
+광명 I), following the second information-update scenario.
+Validation uses synthetic parser, field-classification and member tests; no
+live subscriber record was changed.
+
+## Master gender correction (2026-12-01)
+
+Update log row 10 reports `정보수정/성별/이은경/매화면 기양영양길 29/남성`:
+the roster changed from `여` to `남`, while Master still showed female. The
+member step now maps `남`/`여` to the Master API's `M`/`F`, writes `gender`
+and the history note in one request, and reads both back. It permits the
+roster's pre-stage gender to match either the old Master gender or the requested
+gender, so a roster-only partial update can be completed. Missing or
+incompatible gender evidence blocks before the Master write. A dispatched
+unverified write remains `unknown` and is not retried automatically.
+
+Read-only inspection found roster row 4015 with `여` and the matched Master
+record with `F`; no live update was made. Synthetic tests cover initial and
+partial states, invalid values, the Master write and a failed readback.
+Rebuild the Agent Server to activate the change, then run the command and
+inspect the staged receipts.
+
+## Master birthday correction (2026-12-01)
+
+Update log row 9 reported `정보수정/생년월일/이은경/헌릉로8길58/96.06.26`:
+the roster had changed from `950626` to `960626`, but Master still displayed
+`950626`. The member stage previously appended a note only. It now writes
+Master `birth_date` and the note in one request and verifies both by rereading
+the selected member. A six-digit birthday inherits the existing Master's
+century; when the old Master value is `1995-06-26`, this request produces
+`1996-06-26`. The roster's pre-stage birthday
+must match the old Master date or already equal the requested date; the latter
+allows this partial result to be completed by a subsequent run. Missing or
+conflicting old birthday evidence blocks before the Master write. A dispatched
+unverified write remains `unknown` and is not retried automatically.
+
+Focused synthetic tests cover the reported old and partial states, wrong old
+dates, missing Master dates, and the member write/readback path. No live
+subscriber record was changed during validation. Rebuild the Agent Server to
+activate the change, then rerun the command and inspect the staged receipts.
+
 ## Kakao commands on the unified API
 
 The Kakao dispatcher sends `source="kakao"`, `kakao_version="1"`, the existing
-`information_version="2"` and one complete slash command. The graph parses
-each field directly. These forms follow the [Kakao operations manual](https://docs.google.com/spreadsheets/d/1zZ_WY1MzgEaY8f4HzaUbKy-ySVxug6lkGQrsBqGSS10/edit#gid=1828879787).
+`information_version="2"` and one complete information request. Single-field
+commands remain supported; multi-field forms are described above. These forms
+follow the [Kakao operations manual](https://docs.google.com/spreadsheets/d/1zZ_WY1MzgEaY8f4HzaUbKy-ySVxug6lkGQrsBqGSS10/edit#gid=1828879787).
 
 | Command | Regional roster change |
 | --- | --- |
@@ -12,26 +174,28 @@ each field directly. These forms follow the [Kakao operations manual](https://do
 | `정보수정/생년월일/가입자명/기존주소/96.06.26` | Birthday, stored as `960626` |
 | `정보수정/이름/가입자명/기존주소/새이름` | Subscriber name |
 | `정보수정/성별/가입자명/기존주소/남성` | Gender, stored as 남 or 여 |
-| `정보수정/주소/가입자명/새주소` | Subscriber road address |
+| `정보수정/주소/가입자명/기존주소/새주소` | Subscriber road address |
+| `정보수정/보호자추가/가입자명/기존주소/보호자명/새번호/관계` | Guardian addition |
 | `보호자 추가/기존주소/가입자명/보호자명/새번호/관계` | First wholly empty guardian slot |
 | `보호자 수정/기존주소/가입자명/보호자명/새번호/관계` | Existing guardian matched uniquely by name |
 
 The graph checks all three configured rosters for one matching subscriber.
-An address change provides only the new address, so a same-name match in two
-roster rows blocks the operation. Other commands use the supplied existing address.
+The canonical address change supplies the existing and new addresses. The
+older short form supplies only the new address, so a same-name match in two
+roster rows blocks that form. Other commands use the supplied existing address.
 The graph snapshots the original identity and uses it to find the applicable AS
 cases and Master record, including when the roster name or address changes.
 A verified absence of relevant AS cases yields a verified skip.
 
 For these commands the Master step appends the change to the subscriber’s
-general notes. The roster holds the corrected subscriber fields and guardian
-corrections. The Master account's name and address can therefore require
-reconciliation after a roster identity correction. For guardian additions the
+general notes. Subscriber name, address, mobile, birthday and gender changes
+also update the matched Master profile with readback. Other roster-column
+changes remain in the Master history note. For guardian additions the
 graph also verifies the subscriber’s phone against Master, creates or reuses
 the guardian by exact contact and name, and verifies the subscriber link and
 relationship before completing. These steps follow the [information-update scenario](https://docs.google.com/spreadsheets/d/1zZ_WY1MzgEaY8f4HzaUbKy-ySVxug6lkGQrsBqGSS10/edit#gid=2009410160).
 
-The three receipts are `roster`, `as_update` and `member_note`. Successful
+The four receipts are `roster`, `inventory`, `as_update` and `member_note`. Successful
 results identify the original roster subscriber as `subscriber_name` and
 `addressee`. A completed guardian addition provides the approved regional app
 guide in `sms` for one verified recipient. Repeating an already registered
@@ -116,12 +280,13 @@ contents. It must reject conflicting/multiple subjects, unsupported edits and
 mere observations. All values are literal source substrings; formats and phone
 roles are validated. One 90s model call, no retries, 95s outer budget. The
 message limit is 8,000 characters; oversized/malformed/truncated responses fail
-closed. Extraction still discovers arbitrary fields; execution accepts only the
-supported explicit edits. Multiple subscribers must be run separately.
+closed. The non-Kakao extraction path retains its supported explicit edits;
+Kakao requests can map additional roster columns through checked live headers.
+Multiple subscribers must be run separately.
 
 `information_sheets.py` owns fixed layouts, header guards, bounded exact-name
 search and cell changes. `information_update.py` registers the version-2 graph
-`ax768_information_update`: prepare → roster → AS → member. Node state carries
+`ax768_information_update`: prepare → roster → inventory → AS → member. Node state carries
 the validated plan, selected identity, bounded snapshots and independent
 receipts. It does not reuse the device workflow's latest-row selection, signal
 check, or replacement-note policy. No shared integration or other graph changed.
@@ -143,7 +308,7 @@ target roster cells block a write. Reads scan at most 20,000 rows per sheet,
 names-only pages of 1,000 rows, at most three reads concurrently. Matching
 rows are reread for name/address/phone (and AS type) in batches of 20. Failed
 parallel reads cancel and drain siblings before client shutdown. AS batches cap at 100
-matching rows. Missing/full guardian slots block rather than creating columns.
+matching rows. Occupied secondary guardian slots are skipped without overwriting existing entries.
 
 `POST /api/ax768/workflow/information-runs` is admin/CSRF protected, checks
 `information_version: "2"` on the private graph before dispatch, and validates
@@ -152,7 +317,7 @@ It strips private state/context. Server/browser timeouts are 540/555 seconds;
 node budgets are 95/240/70/120 seconds. Disconnect continues already-authorized
 work; stateless execution deletes the run on completion. No automatic resubmission.
 
-The frontend has a separate typed client and three stage result sections.
+The frontend has a separate typed client and four stage result sections.
 Region is returned from the matched roster, and is null when no identity was resolved. Existing image popup, OCR indicators,
 editing lock, filename removal and removed copy remain. Extraction never writes.
 
@@ -364,3 +529,9 @@ Forty-eight focused information/registration tests passed, including matching
 phones with conflicting addresses, no note write, preserved sheet receipts,
 missing candidates and ambiguous identities. Clearer messages need the usual
 Agent Server rebuild; rebuilding alone does not resolve conflicting source data.
+
+## Roster spelling review
+
+Date: 2026-12-02
+
+For Kakao subscriber updates with an old road address, an unresolved lookup searches the regional rosters by building number and compatible locality and unit. The internal model compares the submitted name and road with up to twelve actual rows. Only one supported identity can proceed. The completion response carries the selected row and review reason. Guardian identity lookups use their separate workflow.

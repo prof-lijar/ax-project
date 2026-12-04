@@ -1,7 +1,7 @@
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { runCollection, isDeviceLossResult, isNewInstallationResult, isFaultResult, isInstallationResult, isCollectionResult, isInformationResult, isReplacementResult } from "./ax768InformationClient";
 const stage = { status: "updated", reason: "확인", rows: [6], changes: ["생년월일: 380215"], verified: true };
-function result() { return { workflow_id: "information_update", id: "test", region: "영덕", status: "completed", response: "완료", duration_ms: 12, receipts: { roster: {...stage}, as_update: {...stage}, member_note: {...stage} } }; }
+function result() { return { workflow_id: "information_update", id: "test", region: "영덕", status: "completed", response: "완료", duration_ms: 12, receipts: { roster: {...stage}, inventory: {...stage}, as_update: {...stage}, member_note: {...stage} } }; }
 describe("information workflow evidence", () => {
   it("accepts verified stages and confirmed AS absence", () => {
     const r = result(); expect(isInformationResult(r)).toBe(true);
@@ -9,7 +9,7 @@ describe("information workflow evidence", () => {
     expect(isInformationResult(r)).toBe(true);
   });
   it("rejects unverified writes, multiple roster rows and missing predecessors", () => {
-    for (const key of ["roster", "as_update", "member_note"] as const) {
+    for (const key of ["roster", "inventory", "as_update", "member_note"] as const) {
       const r = result(); r.receipts[key].verified = false; expect(isInformationResult(r)).toBe(false);
     }
     const r = result(); r.receipts.roster.rows = [6,7]; expect(isInformationResult(r)).toBe(false);
@@ -20,7 +20,7 @@ describe("information workflow evidence", () => {
 it("requires a resolved region for saved rows but allows no-match results", () => {
   expect(isInformationResult({...result(), region:null})).toBe(false);
   const skipped = {status:"skipped",reason:"not run",rows:[],changes:[],verified:false};
-  expect(isInformationResult({...result(),status:"blocked",region:null,receipts:{roster:skipped,as_update:skipped,member_note:skipped}})).toBe(true);
+  expect(isInformationResult({...result(),status:"blocked",region:null,receipts:{roster:skipped,inventory:skipped,as_update:skipped,member_note:skipped}})).toBe(true);
 });
 
 it("requires inventory and master evidence for collection completion", () => {
@@ -32,6 +32,14 @@ it("requires inventory and master evidence for collection completion", () => {
   expect(isCollectionResult({ ...r, receipts: {...r.receipts, member: undefined} })).toBe(false);
   r.receipts.inventory.verified = false;
   expect(isCollectionResult(r)).toBe(false);
+});
+
+it("keeps verified collection stages when AS is unavailable", () => {
+  const r = { ...result(), workflow_id: "device_collection", status: "blocked", receipts: {
+    roster: {...stage}, inventory: {...stage}, member: {...stage},
+    as_update: {status: "blocked", reason: "AS 확인 필요", rows: [], changes: [], verified: false},
+  }};
+  expect(isCollectionResult(r)).toBe(true);
 });
 
 it("verifies both replacement inventory rows and the regional roster policy", () => {

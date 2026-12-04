@@ -21,7 +21,7 @@ NEW_IMEI = "223456789012345"
 INPUT = {
     "replacement_version": "1",
     "manager": "삼",
-    "message": f"기기교체/가상로 8길 58/{NAME}/ 2197",
+    "message": f"기기교체/가상로 8길 58/{NAME}/ {NEW}",
 }
 TODAY = date(2026, 11, 23)
 DAY = (TODAY - date(1899, 12, 30)).days
@@ -87,6 +87,8 @@ def setup(monkeypatch, region):
             AK4="교체기기 IMEI",
             AS6="기존 명부 메모",
         )
+    elif region == "광명":
+        roster.update(AJ3="교체 상태", AK3="교체일")
     row = cfg.start
     cols = [cfg.name, cfg.address, cfg.serial, cfg.imei, *LAYOUTS[region].guardians[0]]
     roster.update(
@@ -160,7 +162,6 @@ def setup(monkeypatch, region):
 @pytest.mark.parametrize("region", ("울진", "광명", "영덕"))
 async def test_swap_preserves_service(monkeypatch, region):
     roster, inventory, cases, member, writes = setup(monkeypatch, region)
-    before = roster.copy()
     if region == "광명":
         cases.pop("I7")
     result = await flow.graph.ainvoke(INPUT)
@@ -172,17 +173,18 @@ async def test_swap_preserves_service(monkeypatch, region):
     if region == "울진":
         assert (roster["AH6"], roster["AJ6"], roster["AK6"], roster["Z6"]) == (
             "교체완료",
-            "2197",
+            NEW,
             NEW_IMEI,
             "2208",
         )
         assert roster["AS6"].endswith("기존 명부 메모")
     elif region == "영덕":
-        assert (roster["Y6"], roster["Z6"]) == ("2197", NEW_IMEI)
+        assert (roster["Y6"], roster["Z6"]) == (NEW, NEW_IMEI)
     else:
-        assert roster == before and cfg.roster_gid not in writes
-        assert result["receipts"]["roster"]["status"] == "skipped"
+        assert (roster["AJ4"], roster["AK4"]) == ("교체완료", DAY)
+        assert result["receipts"]["roster"]["status"] == "updated"
         assert result["receipts"]["as_update"]["status"] == "skipped"
+    assert cfg.roster_gid in writes
     assert not any(inventory.get(f"{c}2") for c in "EFGHIJK")
     assert [inventory[c + "3"] for c in "EFGHIJK"] == [
         "정춘삼",
@@ -212,7 +214,7 @@ async def test_swap_preserves_service(monkeypatch, region):
     ] == NAME
     assert (
         member.member["general_notes"]
-        == "26.11.23 [현지관리자 방문] 기기교체/2208 -> 2197\n이전 기록"
+        == f"26.11.23 [현지관리자 방문] 기기교체/2208 -> {NEW}\n이전 기록"
     )
     old_writes = list(writes)
     assert (await flow.run(INPUT))["status"] == "blocked"
@@ -244,7 +246,7 @@ async def test_preflight_no_writes(monkeypatch, conflict):
     if conflict == "imei":
         inv["D2"] = NEW_IMEI
     if conflict == "duplicate":
-        inv["C4"] = "00312197"
+            inv["C4"] = NEW
     if conflict == "same":
         msg = msg.replace("2197", "2208")
     if conflict == "occupied":
@@ -283,7 +285,7 @@ async def test_ocr_and_literal_address_matching(monkeypatch):
     monkeypatch.setattr("ax_integrations.address_review.classify_addresses", different)
     assert flow.parse_replacement(
         f"기기교체\n가입자명: {NAME}\n도로명 주소: 가상로 8길 58\n교체 S/N: 2197"
-    ) == flow.parse_replacement(INPUT["message"])
+    )["new_sn"] == "00002197"
     for wrong in ("가상로8길 5", "상로8길 58", "다른읍 가상로8길 58", "가상로8길 58-1"):
         assert not await replacement_address(wrong, ADDRESS, "울진")
     with pytest.raises(ValueError):
@@ -293,7 +295,7 @@ async def test_ocr_and_literal_address_matching(monkeypatch):
 def test_selected_workflow_accepts_the_name_first_template():
     assert flow.parse_replacement(
         f"{NAME}/가상로 8길 58/고장/2197"
-    ) == flow.parse_replacement(INPUT["message"])
+    )["new_sn"] == "00002197"
     with pytest.raises(ValueError):
         flow.parse_replacement("기기회수/가상로 8길 58/테스트/2197")
 
@@ -401,8 +403,51 @@ def test_replacement_identifies_each_field_by_content(fields):
     assert flow.parse_replacement("/".join(fields)) == {
         "name": NAME,
         "address": "가상로 8길 58",
-        "new_sn": "0217",
+        "new_sn": "00000217",
     }
+
+
+@pytest.mark.parametrize(
+    "supplied,expected",
+    [("0", "00000000"), ("93", "00000093"), ("0217", "00000217"),
+     ("00300093", "00300093")],
+)
+def test_replacement_pads_requested_serial_to_eight_digits(supplied, expected):
+    command = f"기기교체/{NAME}/가상로 8길 58/{supplied}"
+    assert flow.parse_replacement(command)["new_sn"] == expected
+    labeled = f"기기교체\n가입자명: {NAME}\n도로명 주소: 가상로 8길 58\n교체 S/N: {supplied}"
+    assert flow.parse_replacement(labeled)["new_sn"] == expected
+
+
+@pytest.mark.parametrize("supplied", ("", "123456789", "12A", "-1"))
+def test_replacement_rejects_invalid_serial(supplied):
+    with pytest.raises(ValueError):
+        flow.parse_replacement(f"기기교체/{NAME}/가상로 8길 58/{supplied}")
+
+
+@pytest.mark.asyncio
+async def test_padded_serial_selects_exact_inventory_device(monkeypatch):
+    roster, inventory, _, member, writes = setup(monkeypatch, "울진")
+    inventory["C3"] = "00000093"
+    member.new["sn"] = "00000093"
+    async def search_devices(serial):
+        assert serial == "00000093"
+        return [deepcopy(member.new)]
+    monkeypatch.setattr(member, "search_devices", search_devices)
+    message = f"기기교체/{NAME}/가상로 8길 58/93"
+    result = await flow.run({**INPUT, "message": message})
+    assert result["status"] == "completed", result["response"]
+    assert roster["AJ6"] == "00000093"
+    assert writes
+
+
+@pytest.mark.asyncio
+async def test_short_serial_does_not_select_suffix_match(monkeypatch):
+    _, _, _, member, writes = setup(monkeypatch, "울진")
+    message = f"기기교체/{NAME}/가상로 8길 58/2197"
+    result = await flow.run({**INPUT, "message": message})
+    assert result["status"] == "blocked"
+    assert not writes and not member.ops
 
 
 @pytest.mark.parametrize(

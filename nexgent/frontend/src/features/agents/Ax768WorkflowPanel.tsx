@@ -77,12 +77,19 @@ function sheetStages(result: DeviceLossResult | NewInstallationResult | FaultRes
   }
   const r = result.receipts;
   if ("fault" in r) return [["fault", "고장 기기 접수", r.fault]];
+  if ("member_note" in r) return [
+    ["roster", "1. 가입자 명부 반영", r.roster], ["inventory", "2. 디바이스 설치확인", r.inventory],
+    ["as_update", "3. AS 시트 반영", r.as_update], ["member_note", "4. 마스터페이지 정보 수정", r.member_note],
+  ];
+  if (result.workflow_id === "device_collection") return [
+    ["roster", "1. 가입자 명부 반영", r.roster], ["inventory", "2. 디바이스 설치확인", r.inventory],
+    ["member", "3. 마스터페이지 서비스 종료", r.member], ["as_update", "4. AS 시트 반영", r.as_update],
+  ];
   if ("inventory" in r) return [
     ["roster", "1. 가입자 명부 반영", r.roster], ["inventory", "2. 디바이스 설치확인", r.inventory],
     ["as_update", "3. AS 시트 반영", r.as_update], ["member", result.workflow_id === "device_replacement" ? "4. 마스터페이지 기기교체" : "4. 마스터페이지 서비스 종료", r.member],
   ];
-  return [["roster", "1. 가입자 명부 반영", r.roster], ["as_update", "2. AS 시트 반영", r.as_update],
-    ["member_note", "3. 마스터페이지 일반사항", r.member_note]];
+  return [];
 }
 
 export function Ax768WorkflowPanel() {

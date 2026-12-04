@@ -61,7 +61,7 @@ class InstallationSms(BaseModel):
     text: str = Field(max_length=3000)
 
 
-def normalize(value, keys=("roster", "as_update", "member_note"), workflow_id="information_update", *, verified_skips=()):
+def normalize(value, keys=("roster", "inventory", "as_update", "member_note"), workflow_id="information_update", *, verified_skips=()):
     if not isinstance(value, dict) or value.get("status") not in {"completed", "blocked", "failed"}:
         raise ValueError("Invalid status")
     response = value.get("response")
@@ -77,13 +77,11 @@ def normalize(value, keys=("roster", "as_update", "member_note"), workflow_id="i
             raise ValueError("Invalid receipt evidence")
         if r.status=="updated" and (not r.verified or not r.rows):
             raise ValueError("Missing write verification")
-        if key != "as_update" and r.status=="updated" and len(r.rows) != (2 if replacement and key=="inventory" else 1):
+        if key != "as_update" and r.status=="updated" and len(r.rows) != (2 if replacement and key=="inventory" else 1) and not (workflow_id == "information_update" and key == "inventory" and 1 <= len(r.rows) <= 20):
             raise ValueError("Unexpected number of verified target rows")
         if r.status in {"unknown","blocked"} and r.verified:
             raise ValueError("Uncertain write cannot be verified")
-        skip_allowed = key=="as_update" or key in verified_skips or (replacement and key=="roster" and value.get("region")=="광명")
-        if replacement and key=="roster" and value.get("region")=="광명" and r.status in {"updated", "unknown"}:
-            raise ValueError("Gwangmyeong replacement must skip the roster write")
+        skip_allowed = key=="as_update" or key in verified_skips or (workflow_id == "information_update" and key in {"roster", "inventory"}) or (replacement and key=="roster" and value.get("region")=="광명")
         if r.status=="skipped" and (r.rows or r.changes or (r.verified and not skip_allowed)):
             raise ValueError("Invalid skipped stage")
     prior_verified = True
@@ -131,6 +129,11 @@ def normalize(value, keys=("roster", "as_update", "member_note"), workflow_id="i
             raise ValueError("Incomplete installation cannot request guardian messages")
         extra["sms"] = sms.model_dump()
         extra["guardian_count"] = count
+    if value.get("new_address_review") is not None:
+        review = AddressCorrection.model_validate(value["new_address_review"]).model_dump()
+        if any(not item.strip() or not item.isprintable() for item in review.values()):
+            raise ValueError("Invalid new-address review evidence")
+        extra["new_address_review"] = review
     return {**extra, "status":value["status"], "response":response, "region":region, "receipts":{k:r.model_dump() for k,r in checked.items()}}
 
 
@@ -140,7 +143,7 @@ async def run(body: InformationInput):
         raise HTTPException(422, detail="한 가입자의 수정 요청을 입력해 주세요.")
     return await run_sheet_workflow(
         GRAPH, body.workflow_id, {"message": body.message},
-        "information_version", "2", "정보확인&수정", ("roster", "as_update", "member_note"),
+        "information_version", "2", "정보확인&수정", ("roster", "inventory", "as_update", "member_note"),
     )
 
 

@@ -26,7 +26,7 @@ from workflows.ax768.request_parser import (
     kakao_request,
 )
 
-STAGES = ("roster", "inventory", "as_update", "member")
+STAGES = ("roster", "inventory", "member", "as_update")
 
 
 class Input(TypedDict):
@@ -214,8 +214,6 @@ async def run(state):
                     "row": item["row"],
                     "serial": full_sn,
                 }
-            stage = "as_update"
-            cases = await case_plan(http, token, region, item, day)
             stage = "member"
             if member is None:
                 client = AnsimkMembersClient.from_env(http)
@@ -231,26 +229,8 @@ async def run(state):
                 )
             if member.identity_review:
                 result["identity_review"] = member.identity_review
-            for stage, plan in (
-                ("roster", roster),
-                ("inventory", inventory),
-                ("as_update", cases),
-            ):
+            for stage, plan in (("roster", roster), ("inventory", inventory)):
                 dispatched = False
-                if stage == "as_update":
-                    fresh_cases = await case_plan(http, token, region, item, day)
-                    if (
-                        fresh_cases.rows != cases.rows
-                        or fresh_cases.identity != cases.identity
-                    ):
-                        raise ValueError("회수 AS 대상 행이 변경되어 중단했습니다.")
-                if not plan.rows:
-                    result["receipts"][stage] = receipt(
-                        "skipped",
-                        "해당 가입자의 기기회수 AS 건이 없습니다.",
-                        verified=True,
-                    )
-                    continue
                 await plan.recheck()
                 if plan.changes:
                     result["receipts"][stage] = receipt(
@@ -271,6 +251,27 @@ async def run(state):
             result["receipts"][stage] = receipt(
                 "updated", "마스터페이지 처리 확인", [member.member_id], changes, True
             )
+            # AS is a separate record. A read or write failure there must not
+            # prevent the already verified service termination above.
+            stage = "as_update"
+            dispatched = False
+            cases = await case_plan(http, token, region, item, day)
+            if not cases.rows:
+                result["receipts"][stage] = receipt(
+                    "skipped", "해당 가입자의 기기회수 AS 건이 없습니다.", verified=True
+                )
+            else:
+                await cases.recheck()
+                if cases.changes:
+                    result["receipts"][stage] = receipt(
+                        rows=cases.rows, changes=cases.labels
+                    )
+                    dispatch()
+                    await cases.table.write(cases.before, cases.changes)
+                    await cases.verify_identity()
+                result["receipts"][stage] = receipt(
+                    "updated", "시트 값 확인", cases.rows, cases.labels, True
+                )
             return {
                 **result,
                 "status": "completed",

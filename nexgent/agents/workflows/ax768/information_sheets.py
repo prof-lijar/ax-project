@@ -124,6 +124,14 @@ def col_index(col):
     return result - 1
 
 
+def col_letter(index):
+    result = ""
+    while index:
+        index, remainder = divmod(index - 1, 26)
+        result = chr(65 + remainder) + result
+    return result
+
+
 async def gather_reads(*operations):
     """Drain sibling reads before their HTTP client closes on failure/cancellation."""
     tasks = [asyncio.create_task(operation) for operation in operations]
@@ -156,6 +164,7 @@ class Table:
             raise SheetsError("명부 또는 AS시트의 범위를 확인해 주세요.")
         self.title = "'" + tab["title"].replace("'", "''") + "'"
         self.end = tab["gridProperties"]["rowCount"]
+        self.width = tab["gridProperties"].get("columnCount", 47)
         await self.check_headers()
 
     async def read(self, ranges, render="FORMATTED_VALUE"):
@@ -262,10 +271,14 @@ class Table:
 
     async def write(self, before, changes):
         # Caller marks dispatch BEFORE this method. Any error here is conservatively unknown.
-        requests = [
-            cell_update(self.gid, row, col_index(col), value, date_cell=is_date)
-            for row, col, value, is_date in changes
-        ]
+        requests = []
+        for row, col, value, is_date in changes:
+            request = cell_update(self.gid, row, col_index(col), value, date_cell=is_date)
+            if type(value) in (int, float) and not is_date:
+                request["updateCells"]["rows"][0]["values"][0]["userEnteredValue"] = {
+                    "numberValue": value
+                }
+            requests.append(request)
         await self.client._request("POST", ":batchUpdate", json={"requests": requests})
         expected = dict(before)
         expected.update({f"{col}{row}": value for row, col, value, _ in changes})
@@ -336,7 +349,7 @@ async def select_as(rows, roster):
     return selected
 
 
-def roster_changes(plan, layout, row, before):
+def roster_changes(plan, layout, row, before, guardian_slot=None):
     changes = []
 
     def add(col, value):
@@ -362,7 +375,10 @@ def roster_changes(plan, layout, row, before):
     if plan.birthday:
         add(layout.birthday, plan.birthday)
     if plan.new_phone:
-        add(layout.phone, plan.new_phone)
+        target = layout.phone if phone(plan.new_phone).startswith("010") else (
+            "I" if layout.phone == "H" else "P"
+        )
+        add(target, plan.new_phone)
     if plan.guardian:
         g = plan.guardian
         slots = [
@@ -383,12 +399,26 @@ def roster_changes(plan, layout, row, before):
                         "동일 보호자 번호의 성명·관계가 다릅니다. 기존 보호자를 확인해 주세요."
                     )
                 return changes
-            choices = [cols for cols, vals in slots if not any(v.strip() for v in vals)]
+            # The scenario uses guardian 2, then guardian 3 in 광명.
+            choices = [cols for cols, vals in slots[1:3] if not any(v.strip() for v in vals)]
             if not choices:
-                raise ValueError(
-                    "빈 보호자 칸이 없습니다. 기존 보호자를 덮어쓰지 않았습니다."
-                )
+                return changes  # Master registration still proceeds when roster slots are occupied.
             cols = choices[0]
+        elif g.mode in {"contact", "relation"}:
+            if guardian_slot is None or guardian_slot not in layout.guardians:
+                raise ValueError("수정할 보호자 칸을 한 개로 확인하지 못했습니다.")
+            cols = guardian_slot
+            values = [str(before[f"{c}{row}"]) for c in cols]
+            if not same_name(values[0], g.name):
+                raise ValueError("수정할 보호자 성명이 변경되었습니다.")
+            if g.mode == "contact":
+                if any(other != cols and phone(vals[1]) == phone(g.phone)
+                       for other, vals in slots):
+                    raise ValueError("다른 보호자에게 동일한 번호가 등록되어 있습니다.")
+                add(cols[1], g.phone)
+            else:
+                add(cols[2], g.relationship)
+            return changes
         else:
             choices = [
                 cols
@@ -420,6 +450,7 @@ def describe_changes(layout, changes):
         layout.name: "이름",
         layout.address: "주소",
         "F": "성별",
+        ("I" if layout.phone == "H" else "P"): "가입자 집전화",
     }
     for index, cols in enumerate(layout.guardians, 1):
         labels.update(
@@ -428,4 +459,4 @@ def describe_changes(layout, changes):
                 for c, name in zip(cols, ("성명", "연락처", "관계"))
             }
         )
-    return [f"{labels[c]}: {value}" for _, c, value, _ in changes]
+    return [f"{labels.get(c, f'{c}열')}: {value}" for _, c, value, _ in changes]

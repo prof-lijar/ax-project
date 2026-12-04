@@ -45,12 +45,9 @@ class KeywordVisualCatchWorkflow(QueuedVisualCatchWorkflow):
 
     def read_action(self, llm, before, after, startup, cancel):
         check_cancel(cancel)
-        if startup:
-            incoming = llm.classify_latest(after, cancel)
-        else:
-            incoming = llm.classify(before, after, cancel, batch="bubbles")
+        incoming = llm.read_latest_bubble(before, after, startup, cancel)
         if incoming.kind == "uncertain":
-            raise IncomingAnalysisError("Unclear message", category="ambiguous direction")
+            raise IncomingAnalysisError("Unclear message", category="ambiguous bubble selection")
         return self.matching_incoming(llm, incoming, startup, cancel)
 
     def screen(self, llm, before, after, startup, cancel):
@@ -71,8 +68,12 @@ class KeywordVisualCatchWorkflow(QueuedVisualCatchWorkflow):
                 )
                 cancel.wait(delay)
                 check_cancel(cancel)
-            except IncomingAnalysisError:
-                if attempt == self.jobs.max_analysis_attempts:
+            except IncomingAnalysisError as error:
+                # The LLM request already retried a length-limited completion
+                # with a larger output budget. Repeating the same frame at that
+                # ceiling only delays the next screen or an explicit restart.
+                if (error.category == "LLM output token limit reached"
+                        or attempt == self.jobs.max_analysis_attempts):
                     raise
                 cancel.wait(2 ** attempt)
 
@@ -142,7 +143,7 @@ class KeywordVisualCatchWorkflow(QueuedVisualCatchWorkflow):
             incoming = self.screening.result()
         except IncomingAnalysisError as error:
             self.progress(
-                f"Could not verify an incoming action after three checks ({error.category}); "
+                f"Could not verify an incoming action ({error.category}); "
                 "keeping the previous message baseline for the next display change"
             )
             self.retry_startup = startup

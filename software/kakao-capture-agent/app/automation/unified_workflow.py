@@ -10,6 +10,7 @@ from app.api.unified_operations import create_unified_operations
 from app.api.workflow_llm import check_cancel
 from app.api.workflow_requests import (
     INSTALLATION,
+    action_keyword_request,
     analyze_request,
     device_command,
     extract_sources,
@@ -55,8 +56,11 @@ class UnifiedProcessor:
                 sender = incoming.sender if len(plan) == 1 else ""
                 if incoming.bubble_senders:
                     sender = incoming.bubble_senders[index]
-                command = (kakao_command(message, sender, received_date or incoming.received_date)
-                           or device_command(message))
+                command = None if installation_header(message) else (
+                    kakao_command(message, sender, received_date or incoming.received_date)
+                    or device_command(message)
+                    or action_keyword_request(message, sender, received_date or incoming.received_date)
+                )
                 if command:
                     plan[index] = command
             check_cancel(cancel)
@@ -82,7 +86,11 @@ class UnifiedProcessor:
                 elif installation_header(message):
                     request = {"workflow_id": INSTALLATION, "message": message}
                 else:
-                    request = analyze_request(llm, message, cancel)
+                    request = (kakao_command(message, incoming.sender, received_date or incoming.received_date)
+                               or device_command(message)
+                               or action_keyword_request(message, incoming.sender,
+                                                         received_date or incoming.received_date)
+                               or analyze_request(llm, message, cancel))
                 check_cancel(cancel)
                 self.journal.claim(analysis_key, job_id, {"request": request})
                 cached = self.journal.get(analysis_key)
@@ -95,7 +103,7 @@ class UnifiedProcessor:
                 continue
             workflow_id = request.get("workflow_id")
             sms_key = f"{job_id}-{index}:sms"
-            if workflow_id in (INSTALLATION, "information_update") and self.installation_sms:
+            if workflow_id in (INSTALLATION, "information_update", "auto") and self.installation_sms:
                 self.installation_sms.record_routing(job_id)
             check_cancel(cancel)
             if not self.journal.start_execution(key, job_id, request):

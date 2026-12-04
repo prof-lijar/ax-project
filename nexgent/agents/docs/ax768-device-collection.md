@@ -2,6 +2,25 @@
 
 Date: 2026-11-23
 
+## Collection continues when the AS sheet is unavailable (2026-12-01)
+
+[Update log row 33](https://docs.google.com/spreadsheets/d/1zZ_WY1MzgEaY8f4HzaUbKy-ySVxug6lkGQrsBqGSS10/edit?gid=582873932#gid=582873932&range=A33:J33)
+reported `기기회수/철회요청/김리자/오리로 1025번길5` stopping during an AS
+request. Read-only checks found the 광명 roster row and inventory installation
+still active, with no matching collection AS row. The prior graph read the AS
+sheet before any roster or device write, so even a transient AS read failure
+blocked service termination.
+
+The graph now verifies and applies the roster, inventory and Master operations
+first. It then finds and updates matching AS cases. An AS read failure leaves
+the three completed stages verified and marks AS `blocked`; an uncertain AS
+write marks AS `unknown`. Neither is reported as full success, and AS writes
+are never retried automatically. The Kakao and direct API receipt order is
+roster → inventory → Master → AS, and the frontend shows the same order. A
+Master or earlier-stage failure still prevents later writes. No customer record
+was changed during this correction; the live request must be run after the
+Agent Server, backend and frontend versions are activated.
+
 The AX768 workbench accepts an explicit **기기회수** selection. The operator enters
 the Kakao sender and the collection message, reviews any text recognized locally
 from screenshots, and marks a fault-related return. The selected workflow uses the

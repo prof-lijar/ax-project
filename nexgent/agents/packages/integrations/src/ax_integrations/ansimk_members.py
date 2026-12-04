@@ -173,6 +173,13 @@ class AnsimkMembersClient:
             json={"general_notes": notes},
         )
 
+    async def update_member_fields(self, member_id, fields):
+        # One request keeps profile corrections and their history together.
+        # The caller owns preflight and readback; ambiguous writes are not retried.
+        await self._request(
+            "PUT", f"/api/admin/wards/{member_id}/update/", json=fields
+        )
+
     async def guardian(self, guardian_id):
         value = await self._request("GET", f"/api/admin/guardians/{guardian_id}/")
         row = value.get("data") if isinstance(value, dict) else None
@@ -195,6 +202,13 @@ class AnsimkMembersClient:
             "/api/admin/guardians/create/",
             json={"full_name": name, "mobile": mobile},
             allow_created=True,
+        )
+
+    async def update_guardian_mobile(self, guardian_id, mobile):
+        # Caller pins the guardian/member link and reads the result back.
+        await self._request(
+            "PUT", f"/api/admin/guardians/{guardian_id}/update/",
+            json={"mobile": mobile}, allow_empty=True,
         )
 
     async def link_guardian(self, guardian_id, member_id, relation):

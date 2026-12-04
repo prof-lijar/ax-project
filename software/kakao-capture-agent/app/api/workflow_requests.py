@@ -13,7 +13,7 @@ ACTION_KEYWORDS = {alias: action for action, aliases in ACTIONS.items() for alia
 
 INSTALLATION = "new_installation"
 CHAT_COMMANDS = {
-    "정보수정": ("information_update", (4, 5)),
+    "정보수정": ("information_update", (4, 5, 7)),
     "정보변경": ("information_update", (4, 5)),
     "정보확인&수정": ("information_update", (4, 5)),
     "보호자추가": ("information_update", (6,)),
@@ -32,7 +32,17 @@ def kakao_command(message, sender="", received_date=""):
     if not isinstance(message, str) or len(message.strip().splitlines()) != 1:
         return None
     fields = unicodedata.normalize("NFKC", message).strip().split("/")
-    actions = [compact(field) for field in fields if compact(field) in CHAT_COMMANDS]
+    nested_guardian_add = (
+        len(fields) == 7
+        and compact(fields[0]) == "정보수정"
+        and compact(fields[1]) == "보호자추가"
+    )
+    actions = [
+        compact(field)
+        for index, field in enumerate(fields)
+        if compact(field) in CHAT_COMMANDS
+        and not (nested_guardian_add and index == 1)
+    ]
     if len(actions) != 1:
         return None
     action = actions[0]
@@ -73,6 +83,23 @@ def device_action_keyword(message):
     return any(keyword in text for keyword in ACTION_KEYWORDS)
 
 
+def action_keyword_request(message, sender="", received_date=""):
+    """Forward keyword mentions unchanged for server-side command validation."""
+    if not isinstance(message, str) or not message.strip() or len(message) > 8000:
+        return None
+    text = compact(message)
+    matches = {workflow for alias, (workflow, _) in CHAT_COMMANDS.items()
+               if compact(alias) in text}
+    if not matches and not device_action_keyword(message):
+        return None
+    request = {"workflow_id": "auto", "message": message, "source": "kakao"}
+    if matches & MANAGER_WORKFLOWS and sender:
+        request["manager"] = sender
+    if matches & {"device_loss", "fault_confirmation", "device_collection"} and received_date:
+        request["received_date"] = received_date
+    return request
+
+
 def device_command(message):
     """Route a slash command verbatim; the AX768 server parses its business fields."""
     if not isinstance(message, str) or len(message) > 8000 or len(message.strip().splitlines()) != 1:
@@ -85,7 +112,7 @@ def device_command(message):
 
 
 def workflow_action_keyword(message):
-    return device_action_keyword(message) or installation_header(message) or kakao_command(message) is not None
+    return installation_header(message) or action_keyword_request(message) is not None
 
 
 def has_device_keyword(message):
@@ -230,7 +257,10 @@ def parse_sources(content, incoming):
 
 
 def extract_sources(llm, incoming, cancel):
-    if device_command(incoming.text) or kakao_command(incoming.text):
+    if len(incoming.text.strip().splitlines()) == 1 and (
+        device_command(incoming.text) or kakao_command(incoming.text)
+        or action_keyword_request(incoming.text)
+    ):
         return [incoming.text]
     # Older vision models can return a flat transcript. A run of complete
     # slash commands has explicit boundaries; keep repetitions in arrival order.
@@ -238,7 +268,8 @@ def extract_sources(llm, incoming, cancel):
     if len(lines) > 1 and all(device_command(line) for line in lines):
         return lines
     if not has_device_keyword(incoming.text) and not any(
-        installation_header(line) or kakao_command(line) for line in incoming.text.splitlines()
+        installation_header(line) or action_keyword_request(line)
+        for line in incoming.text.splitlines()
     ):
         return []
     messages = [

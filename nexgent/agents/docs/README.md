@@ -1,5 +1,14 @@
 # Documentation map
 
+- [Kakao Maps transient no-results retry](ax768-new-installation.md#kakao-maps-transient-no-results-retry-2026-12-02): up to three read-only searches before rejecting an address.
+- [AX768 information new-address verification](../../docs/08-implementation/ax768-information-new-address-verification.md): live map candidate review and no-write ambiguity gate.
+
+- [AX768 field-first information commands](ax768-information-update-workflow.md#field-first-kakao-command-format-2026-12-02): seven explicit `정보수정/<edit>/…` forms, including old-to-new address and guardian addition.
+
+- [AX768 replacement S/N normalization](ax768-device-replacement.md#requested-sn-zero-padding-2026-12-01): accepts one to eight digits and matches the zero-padded eight-digit serial exactly.
+
+- [AX768 광명 replacement row 34](ax768-device-replacement.md#광명-replacement-receipt-and-row-34-2026-12-01): roster status and date write, verified receipt and live-row reconciliation.
+
 - [AX768 Google Sheets read timeout](ax768-google-sheets-read-timeout.md): 60-second read allowance, preserved mutation limits, verification and activation.
 
 - [AX768 LLM subscriber identity review](ax768-subscriber-identity-review.md) covers model-decided name variants, removal of collection suffix rules, shared workflow integration, identity evidence and the reported loss-to-collection case.
@@ -31,9 +40,9 @@
 
 - [AX768 installation confirmation](ax768-installation-confirmation.md) covers the read-only regional roster lookup, result states and activation.
 
-- [AX768 device replacement](ax768-device-replacement.md) covers regional records, the IMEI-based signal check, old/new inventory transfer, master installation, recovery and activation. The November 30 corrections remove the sender requirement, use the old device’s E installer for replacement ownership, and permit an inventory subscriber-name difference when S/N and IMEI match the roster. The [guardian correction](ax768-device-replacement.md#roster-guardian-precedence-2026-11-30) uses roster contact details when old inventory data conflicts.
+- [AX768 device replacement](ax768-device-replacement.md) covers regional records, the IMEI-based signal check, old/new inventory transfer, master installation, recovery and activation. A [verified missing AS case](ax768-device-replacement.md#verified-absence-of-an-as-case-2026-12-01) uses the existing `AS 시트 기재 : 패스` completion reply; the backend accepts the verified 광명 roster update. The November 30 corrections remove the sender requirement, use the old device’s E installer for replacement ownership, and permit an inventory subscriber-name difference when S/N and IMEI match the roster. The [guardian correction](ax768-device-replacement.md#roster-guardian-precedence-2026-11-30) uses roster contact details when old inventory data conflicts.
 
-- [AX768 device collection](ax768-device-collection.md) covers the order-independent No. 6 commands, subscriber and device lookup, regional sheet targets, verified master service termination, tests and activation. The November 27 corrections preserve the installer from E, clear E–K across regions, remove the unsupported fault-column requirement, and skip guardian operations for an explicitly empty guardian list.
+- [AX768 device collection](ax768-device-collection.md) covers the order-independent No. 6 commands, subscriber and device lookup, regional sheet targets, verified master service termination, tests and activation. [Update log row 33](ax768-device-collection.md#collection-continues-when-the-as-sheet-is-unavailable-2026-12-01) makes AS the final independent stage so an AS outage does not stop roster, inventory or Master service termination. The November 27 corrections preserve the installer from E, clear E–K across regions, remove the unsupported fault-column requirement, and skip guardian operations for an explicitly empty guardian list.
   Master updates use `가입자명_회수완료` and the dated visit/reason/S/N note while preserving existing history.
   Master device checks also accept leading-zero S/N padding (`2208` = `00002208`), while retaining device ID and IMEI verification.
   [Shared guardians](ax768-device-collection.md#shared-guardian-handling-2026-11-27) no longer block collection: unlink only the target subscriber and retain the guardian account while other subscribers remain linked.
@@ -54,7 +63,7 @@
 
 - [Device workflow appended general notes](device-workflow-append-general-notes.md): Name/address matching, preserved history, duplicate prevention, desktop compatibility gate, tests and activation.
 
-- [AX768 information update workflow](ax768-information-update-workflow.md): Structured/dotted birthday support, bounded name-first three-roster lookup without region input, guardian handling, all matching information AS cases, region-aware master identity and address-conflict reporting, appended notes, verified stages, file-registration startup regression and activation.
+- [AX768 information update workflow](ax768-information-update-workflow.md): The eight-case instruction tab, multi-field header-grounded roster edits, subscriber Master corrections, guardian contact across roster/inventory/Master with guide SMS, guardian relationship and addition, matching AS cases, verified stages and activation.
 
 - [AX768 information extraction](ax768-information-extraction.md): Workflow-specific agent analysis, source-grounded fields, chat sender/subject separation, OCR noise filtering, cancellation, tests and runtime activation.
 

@@ -1,5 +1,145 @@
 # AX Agents Architecture
 
+## AX768 Kakao Maps no-results confirmation (2026-12-02)
+
+The shared read-only Kakao Maps lookup for installation and information-update
+address verification repeats an identical query in fresh pages when the first
+page visibly reports no results. Three no-results responses still block under
+the existing 45-second browser deadline. Exact address, region and ambiguity
+gates remain unchanged. See [retry policy and validation](ax768-new-installation.md#kakao-maps-transient-no-results-retry-2026-12-02).
+
+## AX768 new information address verification (2026-12-02)
+
+The information-update roster stage verifies a proposed road address against
+live Kakao Maps results before its first write. Exact building and locality
+checks bound a structured LLM typo review to map-returned road names. One
+verified candidate becomes the new roster and Master address; conflicting or
+uncertain results block before mutation. A `new_address_review` receipt carries
+the original and selected address to the API reply. Existing old-address
+identity checks, parcel policy, graph version 2 and desktop command shape stay
+in place. See [implementation and validation](../../docs/08-implementation/ax768-information-new-address-verification.md).
+
+## AX768 field-first information commands (2026-12-02)
+
+Kakao information updates use `정보수정/<edit>/...` for subscriber contact,
+guardian contact, birthday, name, gender, address and guardian addition. A
+five-field address change carries both old and new addresses; the seven-field
+guardian addition is routed as one information command through desktop and
+backend ingress. Parsing hands these forms to the existing verified roster,
+inventory, AS and Master steps. Legacy accepted forms remain available. No
+graph version or process boundary changes. See
+[command format](ax768-information-update-workflow.md#field-first-kakao-command-format-2026-12-02).
+
+## AX768 replacement 광명 receipt validation (2026-12-01)
+
+A verified absence of a matching 기기교체 AS case is a successful skipped AS
+stage. Replacement completion requires verified roster, inventory and Master
+receipts plus a verified AS update or skip. The existing Kakao reply labels a
+verified AS skip as `패스`. The backend now accepts the 광명 roster's verified
+`updated` receipt, matching the graph's AJ/AK write, so that reply can reach
+the caller. Uncertain AS reads or writes still block completion. See
+[replacement AS reply](ax768-device-replacement.md#verified-absence-of-an-as-case-2026-12-01).
+
+## AX768 replacement requested-serial normalization (2026-12-01)
+
+The Kakao dispatcher and replacement graph accept a one-to-eight-digit new
+serial. The graph zero-pads it to eight digits before exact inventory and
+Master lookup, and carries that value through roster updates and receipts.
+The old roster serial retains its separate IMEI-qualified lookup. This changes
+the command contract but not graph version, process boundaries or write order.
+See [requested S/N](ax768-device-replacement.md#requested-sn-zero-padding-2026-12-01).
+
+## AX768 광명 replacement roster receipt (2026-12-01)
+
+Replacement now writes the scenario-required 광명 roster AJ status and AK date
+after header and identity checks. The roster stage reports updated only after
+readback; inventory is rechecked before the first regional write. Formula-backed
+device identity remains owned by the inventory sheet. The existing graph input
+version and process boundaries are unchanged. See
+[replacement row 34](ax768-device-replacement.md#광명-replacement-receipt-and-row-34-2026-12-01).
+
+## AX768 collection AS independence (2026-12-01)
+
+Collection executes verified roster, inventory and Master service termination
+before inspecting collection AS cases. The AS step has its own final receipt:
+read errors block only AS, and uncertain AS writes remain unknown without an
+automatic retry. Partial outcomes retain the three verified core receipts, so
+Kakao, direct API and frontend validators use roster → inventory → Master → AS
+for collection. This changes stage ordering but not the graph input version or
+the service boundaries. See [row 33 and validation](ax768-device-collection.md#collection-continues-when-the-as-sheet-is-unavailable-2026-12-01).
+
+## AX768 information-update scenario contract (2026-12-01)
+
+The eight-case information-update tab adds guardian-specific routing alongside
+header-grounded subscriber edits. A guardian contact or relationship request
+resolves one regional roster row by address and guardian slot name, then checks
+the subscriber-guardian Master link before any roster write. Guardian contact
+uses an ordered roster → inventory → AS → Master flow, with a separate inventory
+receipt and H/I/K identity checks. Guardian relationship updates the roster and
+the existing Master link; guardian addition uses the specified secondary roster
+slots and still registers in Master when those slots are occupied. All remote
+writes have readback or an explicit uncertain receipt. The backend's receipt
+contract and Kakao SMS gate follow the same four-stage flow. See
+[the scenario contract](ax768-information-update-workflow.md#information-update-scenario-tab-2026-12-01).
+
+## AX768 multi-field and header-grounded roster edits (2026-12-01)
+
+Information-update commands may contain multiple slash field/value pairs or
+multiple `항목: 새 값` lines after a subscriber name and existing address. Known
+subscriber fields become typed edits; other labels remain literal source
+evidence until one roster row is resolved. The workflow then reads that roster's
+actual header rows and asks a bounded, tool-free model to map unfamiliar labels
+to one of those columns. The model never supplies new values or a free-form
+cell address; duplicate, missing, ambiguous or non-header columns block. Formula
+targets, changing headers and stale rows also block. Multiple edits in one run
+share one pinned roster identity and readback. Name/address edits now update the
+matched Master profile with the note, alongside existing birthday, gender and
+subscriber-mobile support. Other header-backed edits are recorded in Master
+history; no arbitrary Master API field is inferred. See
+[multi-field policy](ax768-information-update-workflow.md#multi-field-header-grounded-requests-2026-12-01).
+
+## AX768 information field interpretation and Master contact (2026-12-01)
+
+The Kakao dispatcher accepts bounded information-field labels without choosing
+a column. Familiar subscriber labels resolve deterministically. Other labels
+remain grounded request fields until one roster row is selected; the graph
+then gives that roster's actual headers to a tool-free structured classifier.
+Its chosen coordinates must exist in those headers, and pre-write checks reject
+formula targets, duplicate columns, stale headers or changed rows. The model
+cannot supply new values or a sheet outside the selected regional roster.
+
+Subscriber contact corrections now also update Master `mobile` with the note
+in one request, after old roster/Master contact evidence is checked. A roster
+already showing the requested number can complete a prior partial result.
+The roster destination is the mobile column for `010` numbers and the checked
+집전화 column for other valid subscriber numbers.
+Fresh detail and post-write readback gate completion; uncertain writes are not
+retried. See [field interpretation and contact](ax768-information-update-workflow.md#semantic-field-labels-and-master-contact-2026-12-01).
+
+## AX768 information gender Master correction (2026-12-01)
+
+Kakao information gender updates now map roster `남`/`여` to Master `M`/`F`
+and write the matched subscriber's `gender` with the history note in one
+member API request. The roster's pre-stage gender must match the old Master
+gender or already equal the requested gender, allowing an earlier roster-only
+partial result to complete. A missing or incompatible old value blocks before
+the Master write. Fresh detail checks and post-write readback cover gender,
+notes and identity; uncertain writes remain `unknown`. No graph version,
+service boundary or credential change is required. See
+[gender Master correction](ax768-information-update-workflow.md#master-gender-correction-2026-12-01).
+
+## AX768 information birthday Master correction (2026-12-01)
+
+Information updates now write the requested birthday to the matched Master
+subscriber's `birth_date` together with the history note in one member API
+request, then read back both fields. A six-digit year uses the century of the
+verified existing Master birthday. The pre-update roster birthday must match
+the existing Master birthday or already equal the requested birthday, allowing
+recovery when the roster write completed but the Master update did not. Other
+birthdays block before the Master write. The existing staged receipts represent
+partial or uncertain writes; no graph version or process boundary changes.
+See [birthday Master correction](ax768-information-update-workflow.md#master-birthday-correction-2026-12-01).
+
 ## AX768 installation roster response size (2026-11-30)
 
 New-installation empty-row discovery reads full roster rows to protect populated

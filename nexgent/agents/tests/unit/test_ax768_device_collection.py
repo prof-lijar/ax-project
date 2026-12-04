@@ -4,6 +4,7 @@ import re
 from datetime import date
 
 import pytest
+from ax_integrations.google_sheets import SheetsError
 from subscriber_identity_stub import install_identity_model
 
 from workflows.ax768 import collection_member
@@ -266,6 +267,47 @@ async def test_regional_service_termination(monkeypatch, region):
     # A replay cannot delete another account or duplicate the notes.
     assert (await flow.run(INPUT))["status"] == "blocked"
     assert len(member.ops) == 4
+
+
+@pytest.mark.asyncio
+async def test_collection_as_read_failure_does_not_stop_service_termination(monkeypatch):
+    _, inventory, _, member, writes = setup(monkeypatch, "광명", cases=False)
+
+    async def unavailable(*args, **kwargs):
+        raise SheetsError("Google request outcome unknown; inspect the sheet before replaying any mutation")
+
+    monkeypatch.setattr(flow, "case_plan", unavailable)
+    result = await flow.run(INPUT)
+    assert result["status"] == "blocked"
+    assert [result["receipts"][key]["verified"] for key in ("roster", "inventory", "member")] == [True] * 3
+    assert result["receipts"]["as_update"]["status"] == "blocked"
+    assert member.ops == ["uninstall", "unlink", "delete", "close"]
+    assert inventory["E2"] == "" and len(writes) == 2
+
+
+@pytest.mark.asyncio
+async def test_collection_as_uncertain_write_retains_verified_core(monkeypatch):
+    _, _, _, member, writes = setup(monkeypatch, "울진")
+    original = flow.case_plan
+
+    async def uncertain(*args, **kwargs):
+        plan = await original(*args, **kwargs)
+        write = plan.table.write
+
+        async def changed_then_lost(before, changes):
+            await write(before, changes)
+            raise SheetsError("Google request outcome unknown; inspect the sheet before replaying any mutation")
+
+        plan.table.write = changed_then_lost
+        return plan
+
+    monkeypatch.setattr(flow, "case_plan", uncertain)
+    result = await flow.run(INPUT)
+    assert result["status"] == "failed"
+    assert all(result["receipts"][key]["verified"] for key in ("roster", "inventory", "member"))
+    assert result["receipts"]["as_update"]["status"] == "unknown"
+    assert member.ops == ["uninstall", "unlink", "delete", "close"]
+    assert len(writes) == 3
 
 
 @pytest.mark.asyncio

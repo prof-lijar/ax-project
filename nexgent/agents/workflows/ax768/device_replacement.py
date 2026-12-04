@@ -34,8 +34,8 @@ STAGES = {
     "as_update": "AS",
     "member": "마스터페이지",
 }
-FORMAT = "가입자명, 주소, 교체 S/N(4자리 또는 8자리)을 각각 한 번씩 입력해 주세요."
-SERIAL = re.compile(r"(?:[0-9]{4}|[0-9]{8})")
+FORMAT = "가입자명, 주소, 교체 S/N(숫자 1~8자리)을 각각 한 번씩 입력해 주세요."
+SERIAL = re.compile(r"[0-9]{1,8}")
 ADDRESS_NUMBER = re.compile(r"(?:로|길|[가-힣A-Za-z0-9]+(?:리|동|읍|면))\s*\d")
 
 
@@ -125,7 +125,7 @@ def parse_replacement(message):
         or len(address) > 500
     ):
         raise ValueError(FORMAT)
-    return {"name": name, "address": address, "new_sn": sn}
+    return {"name": name, "address": address, "new_sn": sn.zfill(8)}
 
 
 async def run(state):
@@ -196,6 +196,12 @@ async def run(state):
             )
             if swap.identity_review:
                 result["identity_review"] = swap.identity_review
+            stage = "inventory"
+            # Check the pending inventory transfer before any regional write.
+            # 광명 also writes the roster, so a stale installer must not leave
+            # a roster-only replacement receipt.
+            await inventory.recheck()
+            stage = "roster"
             for stage, plan in (
                 ("roster", roster),
                 ("inventory", inventory),
@@ -208,11 +214,11 @@ async def run(state):
                         raise ValueError("조회 중 교체 AS 대상이 변경되었습니다.")
                 if plan.rows:
                     await plan.recheck()
-                if not plan.rows or (stage == "roster" and region == "광명"):
+                if not plan.rows:
                     reason = (
                         "해당 기기교체 AS 건이 없습니다."
                         if stage == "as_update"
-                        else "광명은 명부 반영을 생략합니다."
+                        else "반영할 대상 행이 없습니다."
                     )
                     result["receipts"][stage] = receipt(
                         "skipped", reason, verified=True

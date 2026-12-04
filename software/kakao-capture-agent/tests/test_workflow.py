@@ -3,9 +3,7 @@ import base64
 import json
 import threading
 
-import cv2
 import httpx
-import numpy as np
 import pytest
 
 from app.api.workflow_llm import (
@@ -47,7 +45,7 @@ def llm(transport):
     )
 
 
-def test_capture_extract_summarize_send_one_cycle(config, queue, frame, region):
+def test_capture_extract_summarize_send_one_cycle(config, queue, bubble_frame, region):
     requests, progress = [], []
 
     def api(request):
@@ -59,9 +57,9 @@ def test_capture_extract_summarize_send_one_cycle(config, queue, frame, region):
             png = base64.b64decode(url.split(",")[1])
             assert png.startswith(b"\x89PNG")
             stored = next(queue.images.glob("*.png")).read_bytes()
-            assert stored == encode_png(frame)
-            sent = cv2.imdecode(np.frombuffer(png, dtype=np.uint8), cv2.IMREAD_COLOR)
-            assert sent.shape == (frame.shape[0] * 2, frame.shape[1] * 2, 3)
+            assert stored == encode_png(bubble_frame)
+            from app.api.vision_image import latest_bubble_views
+            assert png == latest_bubble_views(stored)[1]
             return response("extracted_text", "회의 자료를 준비해 주세요.\n내일까지 부탁합니다.")
         assert len(requests) == 2
         assert "회의 자료" in body["messages"][1]["content"]
@@ -71,7 +69,7 @@ def test_capture_extract_summarize_send_one_cycle(config, queue, frame, region):
     desktop.activate_target = lambda cancel=None: desktop.validate()
     service = MonitoringService(
         desktop,
-        Capture(desktop, frame),
+        Capture(desktop, bubble_frame),
         queue,
         config,
         lambda *a: None,
@@ -104,12 +102,12 @@ def test_capture_extract_summarize_send_one_cycle(config, queue, frame, region):
 
 
 @pytest.mark.parametrize("failure", ["cancel", "retarget", "invalid_target", "network", "storage"])
-def test_workflow_failures_never_send(config, queue, frame, region, failure, monkeypatch):
+def test_workflow_failures_never_send(config, queue, bubble_frame, region, failure, monkeypatch):
     desktop = Desktop(region)
     desktop.activate_target = lambda cancel=None: desktop.validate()
     service = MonitoringService(
         desktop,
-        Capture(desktop, frame),
+        Capture(desktop, bubble_frame),
         queue,
         config,
         lambda *a: None,
@@ -151,7 +149,7 @@ def test_workflow_failures_never_send(config, queue, frame, region, failure, mon
     "kind",
     ["401", "429", "500", "redirect", "timeout", "json", "length", "empty", "large", "summary"],
 )
-def test_llm_failure_is_bounded_and_not_retried(kind, frame):
+def test_llm_failure_is_bounded_and_not_retried(kind, bubble_frame):
     calls = []
 
     def api(request):
@@ -175,12 +173,12 @@ def test_llm_failure_is_bounded_and_not_retried(kind, frame):
         )
 
     with pytest.raises(AgentError) as error:
-        llm(api).run(encode_png(frame), threading.Event(), lambda _: None)
+        llm(api).run(encode_png(bubble_frame), threading.Event(), lambda _: None)
     assert len(calls) == (2 if kind == "summary" else 1)
     assert "synthetic-key" not in str(error.value) and "private" not in str(error.value)
 
 
-def test_stop_cancels_pending_llm_request_without_waiting_for_timeout(frame):
+def test_stop_cancels_pending_llm_request_without_waiting_for_timeout(bubble_frame):
     async def exercise():
         cancel = threading.Event()
         finalized = []
@@ -193,7 +191,7 @@ def test_stop_cancels_pending_llm_request_without_waiting_for_timeout(frame):
                 finalized.append(True)
 
         with pytest.raises(Cancelled):
-            await asyncio.wait_for(llm(api).run_async(encode_png(frame), cancel, lambda _: None), 1)
+            await asyncio.wait_for(llm(api).run_async(encode_png(bubble_frame), cancel, lambda _: None), 1)
         assert finalized == [True]
 
     asyncio.run(exercise())

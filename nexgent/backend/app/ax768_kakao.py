@@ -37,6 +37,7 @@ ACTIONS = {
     "정보확인&수정": "information_update",
     "보호자추가": "information_update",
     "보호자수정": "information_update",
+    "보호자관계수정": "information_update",
     "기기교체": "device_replacement",
     "기기회수": "device_collection",
     "기기분실": "device_loss",
@@ -53,8 +54,8 @@ VERSION = {
 }
 SERVICE_STAGES = ("roster", "inventory", "as_update", "member")
 STAGES = {
-    "information_update": ("roster", "as_update", "member_note"),
-    "device_collection": SERVICE_STAGES,
+    "information_update": ("roster", "inventory", "as_update", "member_note"),
+    "device_collection": ("roster", "inventory", "member", "as_update"),
     "device_replacement": SERVICE_STAGES,
     "device_loss": SERVICE_STAGES,
     "fault_confirmation": ("fault",),
@@ -69,6 +70,7 @@ LABELS = {
 }
 NAME = re.compile(r"[가-힣]{2,10}(?:_[가-힣]{2,10})?")
 SERIAL = re.compile(r"(?:[0-9]{4}|[0-9]{8})")
+REPLACEMENT_SERIAL = re.compile(r"[0-9]{1,8}")
 INFO_FIELDS = {"연락처", "생년월일", "이름", "성별"}
 NO_SMS = {"should_send": False, "recipients": [], "title": "", "text": ""}
 
@@ -76,6 +78,11 @@ NO_SMS = {"should_send": False, "recipients": [], "title": "", "text": ""}
 def command(message):
     text = unicodedata.normalize("NFKC", message).strip()
     fields = [field.strip() for field in text.split("/")]
+    nested_guardian_add = (
+        len(fields) == 7
+        and fields[0].replace(" ", "") == "정보수정"
+        and fields[1].replace(" ", "") == "보호자추가"
+    )
     # Move its action to the front for dispatch; the graph receives the original text.
     actions = [i for i, field in enumerate(fields) if "".join(field.split()) in ACTIONS]
     if len(actions) == 1 and "".join(fields[actions[0]].split()) in {"기기교체", "기기회수"}:
@@ -84,9 +91,13 @@ def command(message):
     workflow = ACTIONS.get(action)
     if (
         not workflow
-        or len(text.splitlines()) != 1
+        or (len(text.splitlines()) != 1 and workflow != "information_update")
         or not all(fields)
-        or any("".join(field.split()) in ACTIONS for field in fields[1:])
+        or any(
+            "".join(field.split()) in ACTIONS
+            for index, field in enumerate(fields[1:], 1)
+            if not (nested_guardian_add and index == 1)
+        )
         or re.search(r"취소|보류|예시|예정|하지\s*(?:마|않)|[?]", text)
     ):
         return None
@@ -103,24 +114,47 @@ def command(message):
             else None
         )
     if workflow == "information_update":
-        if (
+        if len(text.splitlines()) > 1:
+            head = [part.strip() for part in text.splitlines()[0].split("/")]
+            if len(head) != 3 or not all(head):
+                return None
+            name = head[1]
+        elif nested_guardian_add:
+            name = fields[2]
+        elif action == "보호자관계수정" and len(fields) == 4:
+            name = fields[1]
+        elif (action.startswith("정보") and len(fields) == 5
+              and NAME.fullmatch(fields[1])
+              and re.search(r"(?:로|길)\s*\d+", fields[2])):
+            name = fields[1]
+        elif (
             action.startswith("보호자")
             and len(fields) == 6
             or (
                 action.startswith("정보")
                 and len(fields) == 5
-                and fields[1] in INFO_FIELDS
+                and (
+                    fields[1] in INFO_FIELDS
+                    or re.fullmatch(r"[가-힣A-Za-z0-9·._-]{2,50}", "".join(fields[1].split()))
+                )
             )
         ):
-            name = fields[2]
+            name = fields[1] if action == "보호자추가" and NAME.fullmatch(fields[1]) else fields[2]
         elif action.startswith("정보") and len(fields) == 4:
             name = fields[2] if fields[1] == "주소" else fields[1]
+        elif (
+            action.startswith("정보")
+            and len(fields) >= 7
+            and len(fields) % 2 == 1
+            and re.search(r"(?:로|길)\s*\d+", fields[2])
+        ):
+            name = fields[1]
         else:
             return None
     elif workflow == "device_replacement":
         args = fields[1:]
         names = [part for part in args if NAME.fullmatch(part.removesuffix("님"))]
-        if len(args) != 3 or len(names) != 1 or sum(bool(SERIAL.fullmatch(part)) for part in args) != 1:
+        if len(args) != 3 or len(names) != 1 or sum(bool(REPLACEMENT_SERIAL.fullmatch(part)) for part in args) != 1:
             return None
         name = names[0]
     else:
@@ -219,13 +253,31 @@ def reported_stage(receipt):
 def sms_decision(value, result, fields):
     sms = ax768_information.InstallationSms.model_validate(value.get("sms") or NO_SMS)
     if sms.should_send:
-        if len(fields) != 6 or not re.fullmatch(r"[0-9() +.\-]+", fields[4]):
-            raise ValueError("Missing guardian phone in the command")
-        number = re.sub(r"[^0-9]", "", fields[4])
+        number = sms.recipients[0] if len(sms.recipients) == 1 else ""
+        supplied_numbers = {
+            re.sub(r"[^0-9]", "", part.strip())
+            for part in re.split(r"[/：:\n]", "/".join(fields))
+            if re.fullmatch(r"[0-9() +.\-]+", part.strip())
+        }
+        guardian_contact = (
+            len(fields) == 5 and fields[0].replace(" ", "") == "정보수정"
+            and fields[1] == "보호자연락처"
+        ) or (fields[0].replace(" ", "") == "정보수정" and
+              isinstance(value.get("guardian_name"), str) and value["guardian_name"].strip())
+        nested_guardian_add = (
+            len(fields) == 7
+            and fields[0].replace(" ", "") == "정보수정"
+            and fields[1].replace(" ", "") == "보호자추가"
+        )
         if (
             result["status"] != "completed"
-            or "".join(fields[0].split()) != "보호자추가"
+            or (
+                "".join(fields[0].split()) != "보호자추가"
+                and not nested_guardian_add
+                and not guardian_contact
+            )
             or not re.fullmatch(r"010[0-9]{8}", number)
+            or number not in supplied_numbers
             or sms.recipients != [number]
             or not sms.title.strip()
             or not sms.text.strip()
@@ -352,7 +404,38 @@ def sheet_reply(value, workflow, fields, name):
                 name = value.get(key)
                 if not isinstance(name, str) or not NAME.fullmatch(name):
                     raise ValueError("Missing resolved collection subscriber")
-            display = named(value.get(key), name)
+            guardian_request = workflow == "information_update" and (
+                (fields[0].replace(" ", "") == "정보수정"
+                 and len(fields) == 5 and fields[1] == "보호자연락처")
+                or fields[0].replace(" ", "") == "보호자관계수정"
+            )
+            if guardian_request:
+                named(value.get("guardian_name"), name)
+                display = value.get(key)
+                if not isinstance(display, str) or not NAME.fullmatch(display):
+                    raise ValueError("Missing resolved subscriber")
+            elif workflow == "information_update" and value.get("roster_identity_review"):
+                review = value["roster_identity_review"]
+                display = value.get(key)
+                roster = receipts["roster"]
+                if (
+                    not isinstance(review, dict)
+                    or review.get("reference_name") != name
+                    or review.get("stored_name") != display
+                    or not isinstance(display, str) or not NAME.fullmatch(display)
+                    or review.get("reference_address") not in fields
+                    or not isinstance(review.get("stored_address"), str)
+                    or not review["stored_address"].strip()
+                    or review.get("region") != result["region"]
+                    or type(review.get("row")) is not int or review["row"] < 1
+                    or (roster["rows"] and roster["rows"] != [review["row"]])
+                    or not isinstance(review.get("reason"), str)
+                    or not review["reason"].strip()
+                ):
+                    raise ValueError("Roster identity review differs from the requested subscriber")
+                result["roster_identity_review"] = review
+            else:
+                display = named(value.get(key), name)
             result["subscriber_name"] = display
             title = {
                 "device_replacement": "교체한 기기 신호 확인 및 반영",
@@ -364,13 +447,20 @@ def sheet_reply(value, workflow, fields, name):
         else:
             reply = f"{name}님 기기신호 확인되지 않습니다. 전원 어댑터 연결을 재확인해주세요."
         stages = (
-            ("roster", "as_update", "member_note")
+            ("roster", "inventory", "as_update", "member_note")
             if workflow == "information_update"
             else ("roster", "inventory", "member", "as_update")
         )
     if stages:
         lines = [f"{LABELS[key]} : {reported_stage(receipts[key])}" for key in stages]
         reply += "\n\n■ 반영 영역\n" + "\n".join(lines)
+    if workflow == "information_update" and result.get("new_address_review"):
+        review = result["new_address_review"]
+        reply += (
+            "\n\n■ 새 주소 확인\n"
+            f"입력: {review['original']}\n"
+            f"카카오맵 확인: {review['corrected']}"
+        )
     if not signal_hold:
         reply += "\n\n감사합니다."
     result["response"] = f"[자동 확인]\n{reply}"

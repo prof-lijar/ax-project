@@ -320,11 +320,13 @@ def test_typing_then_bad_analysis_then_incoming_plain_reply(watching):
     from app.api.workflow_llm import LLMSettings
 
     w = watching
+    w.capture.frame[30:55, 10:50] = 255
     requests, before_images = [], []
     outcomes = [
         '{"kind":"none","text":"","sender":"","is_ai":false}',
         "unusable analysis",
         '{"kind":"incoming","text":"2 더하기 2는?","sender":"테스트","is_ai":false}',
+        "2 더하기 2는?",
         "4입니다.",
         '{"kind":"outgoing","text":"[AI] 4입니다.","sender":"","is_ai":true}',
     ]
@@ -350,14 +352,12 @@ def test_typing_then_bad_analysis_then_incoming_plain_reply(watching):
     assert not w.sent and w.workflow.baseline == typing_baseline
     w.now[0] += 2
     w.service.poll_auto_catch()  # No new frame needed for recovery.
-    from app.api.vision_image import vision_image_url
-
-    expected = base64.b64decode(vision_image_url(typing_baseline).split(",")[1])
+    expected = typing_baseline
     assert before_images[1] == before_images[2] == expected
     assert w.sent == ["[AI] 4입니다. (자동 응답)"]
     w.now[0] += 4
     changed(w)  # Our outgoing reply is visible: do not answer it.
-    assert len(w.sent) == 1 and not outcomes and len(requests) == 5
+    assert len(w.sent) == 1 and not outcomes and len(requests) == 6
     assert w.workflow.active and w.service.state == State.AUTO_CATCHING
     assert len(list(w.queue.images.glob("*.png"))) == 1
 

@@ -4,7 +4,7 @@ import { isStage, type WorkflowStage } from "./ax768WorkflowClient";
 
 export type InformationRegion = "울진" | "영덕" | "광명";
 export type InformationReceipt = { status: "updated" | "skipped" | "blocked" | "unknown"; reason: string; rows: number[]; changes: string[]; verified: boolean };
-export type InformationResult = { workflow_id: "information_update"; id: string; region: InformationRegion | null; status: "completed" | "blocked" | "failed"; response: string; duration_ms: number; receipts: Record<"roster" | "as_update" | "member_note", InformationReceipt> };
+export type InformationResult = { workflow_id: "information_update"; id: string; region: InformationRegion | null; status: "completed" | "blocked" | "failed"; response: string; duration_ms: number; receipts: Record<"roster" | "inventory" | "as_update" | "member_note", InformationReceipt> };
 export type CollectionResult = Omit<InformationResult, "workflow_id" | "receipts"> & {
   workflow_id: "device_collection";
   receipts: Record<"roster" | "inventory" | "as_update" | "member", InformationReceipt>;
@@ -68,10 +68,10 @@ export function runFaultConfirmation(message: string, manager: string, receivedD
 }
 const uncertain = "결과를 확인하지 못했습니다. 재실행 전에 명부·AS·마스터페이지를 확인해 주세요.";
 export function isInformationResult(value: unknown): value is InformationResult {
-  return validSheetResult(value, "information_update", ["roster", "as_update", "member_note"]);
+  return validSheetResult(value, "information_update", ["roster", "inventory", "as_update", "member_note"]);
 }
 export function isCollectionResult(value: unknown): value is CollectionResult {
-  return validSheetResult(value, "device_collection", ["roster", "inventory", "as_update", "member"]);
+  return validSheetResult(value, "device_collection", ["roster", "inventory", "member", "as_update"]);
 }
 export function isReplacementResult(value: unknown): value is ReplacementResult {
   return validSheetResult(value, "device_replacement", ["roster", "inventory", "as_update", "member"]);
@@ -85,9 +85,9 @@ function validSheetResult(value: unknown, workflowId: string, keys: string[]) {
     const r = v.receipts[key];
     if (!r || !["updated", "skipped", "blocked", "unknown"].includes(r.status) || typeof r.reason !== "string" || r.reason.length > 1000 || typeof r.verified !== "boolean" || !Array.isArray(r.rows) || r.rows.length > 100 || !r.rows.every(n => Number.isSafeInteger(n) && n > 0) || new Set(r.rows).size !== r.rows.length || !Array.isArray(r.changes) || r.changes.length > 20 || !r.changes.every(s => typeof s === "string" && s.length <= 600)) return false;
     const replacement = workflowId === "device_replacement";
-    const skipAllowed = key === "as_update" || (replacement && key === "roster" && v.region === "광명");
+    const skipAllowed = key === "as_update" || (workflowId === "information_update" && ["roster", "inventory"].includes(key)) || (replacement && key === "roster" && v.region === "광명");
     if (replacement && key === "roster" && v.region === "광명" && ["updated", "unknown"].includes(r.status)) return false;
-    if (r.status === "updated" && (!r.verified || !r.rows.length || key !== "as_update" && r.rows.length !== (replacement && key === "inventory" ? 2 : 1))) return false;
+    if (r.status === "updated" && (!r.verified || !r.rows.length || key !== "as_update" && r.rows.length !== (replacement && key === "inventory" ? 2 : 1) && !(workflowId === "information_update" && key === "inventory" && r.rows.length <= 20))) return false;
     if (["unknown", "blocked"].includes(r.status) && r.verified) return false;
     if (r.status === "skipped" && (r.rows.length || r.changes.length || r.verified && !skipAllowed)) return false;
   }

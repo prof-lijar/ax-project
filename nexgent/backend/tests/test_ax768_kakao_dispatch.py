@@ -4,7 +4,7 @@ from itertools import permutations
 
 import httpx
 import pytest
-from app.ax768_kakao import NO_SMS, STAGES, command
+from app.ax768_kakao import NO_SMS, STAGES, command, sheet_reply, sms_decision
 from conftest import authenticated_headers, feature_app
 from fastapi.testclient import TestClient
 
@@ -19,7 +19,107 @@ SAMPLES = {
     "fault_confirmation": "고장확인/2345",
     "installation_confirmation": f"설치확인/{NAME}/{ADDRESS}",
 }
+
+
+@pytest.mark.parametrize("serial", ("0", "93", "0217", "00300093"))
+def test_replacement_command_accepts_one_to_eight_digits(serial):
+    parsed = command(f"기기교체/{NAME}/{ADDRESS}/{serial}")
+    assert parsed is not None and parsed[0] == "device_replacement"
+
+
+@pytest.mark.parametrize("serial", ("", "123456789", "12A", "-1"))
+def test_replacement_command_rejects_invalid_serial(serial):
+    assert command(f"기기교체/{NAME}/{ADDRESS}/{serial}") is None
 GUARDIAN = f"보호자 추가/{ADDRESS}/{NAME}/가상인/010-0000-0000/아들"
+
+
+@pytest.mark.parametrize("message, expected", [
+    ("정보수정/보호자연락처/가상인/가상로 12/01012345678", "가상인"),
+    ("보호자관계수정/가상인/가상로 12/딸", "가상인"),
+    ("보호자 추가/가상인/가상로 12/가상보호/01012345678/딸", "가상인"),
+    ("정보수정/보호자추가/가상인/가상로 12/가상보호/01012345678/딸", "가상인"),
+])
+def test_scenario_guardian_commands_dispatch(message, expected):
+    assert command(message)[::2] == ("information_update", expected)
+
+
+def test_guardian_contact_sms_is_bound_to_requested_new_number():
+    message = "정보수정/보호자연락처/가상보호/가상로 12/01012345678"
+    fields = command(message)[1]
+    payload = {"sms": {"should_send": True, "recipients": ["01012345678"],
+                       "title": "안내", "text": "안내문"}}
+    assert sms_decision(payload, {"status": "completed"}, fields)["should_send"]
+    payload["sms"]["recipients"] = ["01099999999"]
+    with pytest.raises(ValueError, match="Unverified"):
+        sms_decision(payload, {"status": "completed"}, fields)
+    mapped = "정보수정/가상인/가상로 12/보호자2 연락처/01012345678"
+    payload["sms"]["recipients"] = ["01012345678"]
+    payload["guardian_name"] = "가상보호"
+    assert sms_decision(payload, {"status": "completed"}, command(mapped)[1])["should_send"]
+
+
+def test_prefixed_guardian_add_sms_uses_subscriber_identity_and_requested_phone():
+    message = "정보수정/보호자추가/가상인/가상로 12/가상보호/01012345678/딸"
+    workflow, fields, subscriber = command(message)
+    assert (workflow, subscriber) == ("information_update", "가상인")
+    payload = {"sms": {
+        "should_send": True, "recipients": ["01012345678"],
+        "title": "안내", "text": "안내문",
+    }}
+    assert sms_decision(payload, {"status": "completed"}, fields)["should_send"]
+    result = output("information_update")
+    result["sms"] = payload["sms"]
+    reply = sheet_reply(result, workflow, fields, subscriber)
+    assert reply["status"] == "completed"
+    assert reply["subscriber_name"] == subscriber
+    assert reply["sms"]["recipients"] == ["01012345678"]
+    payload["sms"]["recipients"] = ["01099999999"]
+    with pytest.raises(ValueError, match="Unverified"):
+        sms_decision(payload, {"status": "completed"}, fields)
+
+
+def test_prefixed_guardian_add_reaches_workflow_from_unified_api(monkeypatch):
+    import asyncio
+
+    from app.ax768_dispatch import format_response, run_workflow
+    from app.ax768_kakao import KakaoInput
+
+    message = "정보수정/보호자추가/박정희/시청로 139/강윤정/010-2785-9325/작은딸"
+    calls = []
+
+    async def graph_run(graph, workflow, inputs, capability, revision, label, normalize, error):
+        calls.append((graph, workflow, inputs, capability, revision))
+        return {
+            "workflow_id": workflow,
+            "status": "blocked",
+            "response": "[자동 확인]\n실제 명부 조회는 수행하지 않았습니다.",
+        }
+
+    monkeypatch.setattr("app.ax768_information.run_versioned_graph", graph_run)
+    result = asyncio.run(run_workflow(KakaoInput(
+        source="kakao", workflow_id="information_update", message=message
+    )))
+    response = format_response(result, "test-execution")
+
+    assert response["workflow_id"] == "information_update"
+    assert response["status"] == "blocked"
+    assert calls == [(
+        "ax768_information_update", "information_update",
+        {"message": message, "source": "kakao", "information_version": "2"},
+        "kakao_version", "1",
+    )]
+
+
+def test_collection_reports_as_problem_after_verified_core():
+    payload = output("device_collection")
+    payload["status"] = "blocked"
+    payload["receipts"]["as_update"] = receipt("blocked", verified=False)
+    payload["receipts"]["as_update"]["reason"] = "AS 조회 결과 미확인"
+    fields = command(SAMPLES["device_collection"])[1]
+    result = sheet_reply(payload, "device_collection", fields, NAME)
+    assert result["status"] == "blocked"
+    assert all(result["receipts"][key]["verified"] for key in ("roster", "inventory", "member"))
+    assert "AS 조회 결과 미확인" in result["response"]
 
 
 def api(monkeypatch, payload, version="1"):
@@ -117,6 +217,31 @@ def output(workflow):
     return result
 
 
+def test_information_reply_reports_verified_new_address_correction():
+    payload = output("information_update")
+    payload["new_address_review"] = {
+        "original": "현릉로8길58",
+        "corrected": "서울 서초구 헌릉로8길 58",
+        "reason": "카카오맵 검색 결과의 도로명 오타 검토",
+    }
+    fields = command("정보수정/주소/가상인/가상로 12/현릉로8길58")[1]
+    result = sheet_reply(payload, "information_update", fields, NAME)
+    assert result["status"] == "completed"
+    assert result["new_address_review"] == payload["new_address_review"]
+    assert "입력: 현릉로8길58" in result["response"]
+    assert "카카오맵 확인: 서울 서초구 헌릉로8길 58" in result["response"]
+
+
+def test_information_reply_rejects_unverified_new_address_evidence():
+    payload = output("information_update")
+    payload["new_address_review"] = {
+        "original": "현릉로8길58", "corrected": "", "reason": "확인",
+    }
+    fields = command("정보수정/주소/가상인/가상로 12/현릉로8길58")[1]
+    with pytest.raises(ValueError):
+        sheet_reply(payload, "information_update", fields, NAME)
+
+
 @pytest.mark.parametrize("workflow", SAMPLES)
 @pytest.mark.parametrize("auto", (False, True))
 def test_each_kakao_command_reaches_versioned_graph(monkeypatch, workflow, auto):
@@ -212,9 +337,15 @@ def test_id_mismatch_and_graph_version_gate(monkeypatch):
         GUARDIAN,
         GUARDIAN.replace("추가", "수정"),
         f"정보수정/연락처/{NAME}/{ADDRESS}/010-2222-3333",
+        f"정보수정/가입자연락처/{NAME}/{ADDRESS}/010-2222-3333",
+        f"정보수정/가입자 연락처/{NAME}/{ADDRESS}/010-2222-3333",
+        f"정보수정/{NAME}/{ADDRESS}/가입자연락처/010-2222-3333/생년월일/750808",
+        f"정보수정/{NAME}/{ADDRESS}\n가입자 연락처: 010-2222-3333\n생년월일: 750808",
         f"정보수정/생년월일/{NAME}/{ADDRESS}/750808",
         f"정보수정/이름/{NAME}/{ADDRESS}/가상인",
         f"정보수정/주소/{NAME}/{ADDRESS}",
+        f"정보수정/주소/{NAME}/{ADDRESS}/가상길 35",
+        f"정보수정/보호자추가/{NAME}/{ADDRESS}/가상보호/01012345678/딸",
         SAMPLES["information_update"],
         f"정보수정/{NAME}/{ADDRESS}/010-2222-3333",
     ],
@@ -359,6 +490,44 @@ def test_replacement_field_order_preserves_message_and_identity(monkeypatch, fie
     assert json.loads(requests[1].content)["input"]["message"] == message
 
 
+@pytest.mark.parametrize("source", ("kakao", "direct"))
+def test_gwangmyeong_replacement_with_no_as_case_reports_completion(source):
+    payload = output("device_replacement")
+    payload["region"] = "광명"
+    payload["subscriber_name"] = "김영기"
+    payload["receipts"]["roster"]["rows"] = [59]
+    payload["receipts"]["inventory"]["rows"] = [195, 213]
+    payload["receipts"]["as_update"] = {
+        "status": "skipped", "reason": "해당 기기교체 AS 건이 없습니다.",
+        "rows": [], "changes": [], "verified": True,
+    }
+    message = "기기교체/김영기/시청로 101번길 12-14/00300111"
+    from app.ax768_dispatch import format_response
+
+    if source == "kakao":
+        selected = command(message)
+        assert selected is not None
+        result = format_response(
+            {**sheet_reply(payload, "device_replacement", selected[1], selected[2]),
+             "workflow_id": "device_replacement"},
+            "test-run",
+        )
+        assert "AS 시트 기재 : 패스" in result["response"]
+    else:
+        from app.ax768_information import normalize
+
+        checked = normalize(
+            payload, ("roster", "inventory", "as_update", "member"),
+            "device_replacement",
+        )
+        result = format_response(
+            {**checked, "workflow_id": "device_replacement"}, "test-run"
+        )
+    assert result["status"] == "completed" and result["verified"]
+    assert result["issues"] == []
+    assert result["receipts"]["as_update"]["status"] == "skipped"
+
+
 @pytest.mark.parametrize("identity", [(NAME, ADDRESS), (NAME,), (ADDRESS,), ("2208",)])
 def test_manual_collection_commands_and_verified_replies(monkeypatch, identity):
     for fields in permutations(("기기회수", "사망", *identity)):
@@ -494,3 +663,18 @@ def test_replacement_dispatch_does_not_require_or_forward_sender(monkeypatch, wo
     assert sent["input"]["message"] == message
     assert "manager" not in sent["input"]
     assert "카톡을 보낸" not in result["response"]
+
+
+def test_reviewed_roster_spelling_requires_matching_row():
+    payload = output("information_update")
+    fields = command("정보수정/주소/가상민/가상로 12/가상로 13")[1]
+    review = dict(reference_name="가상민", stored_name=payload["subscriber_name"],
+                  reference_address=fields[3], stored_address="가상로 12",
+                  reason="이름 표기 차이", region=payload["region"],
+                  row=payload["receipts"]["roster"]["rows"][0])
+    payload["roster_identity_review"] = review
+    result = sheet_reply(payload, "information_update", fields, "가상민")
+    assert result["subscriber_name"] == review["stored_name"]
+    review["row"] += 1
+    with pytest.raises(ValueError):
+        sheet_reply(payload, "information_update", fields, "가상민")

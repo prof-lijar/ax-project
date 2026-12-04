@@ -423,7 +423,10 @@ async def dispatch(body: UnifiedInput):
         result = await ax768_information.run_sheet_workflow(
             graph, body.workflow_id,
             body.model_dump(exclude={"workflow_id", "manager", "faulty"}, exclude_none=True),
-            version_key, "1", label, ("roster", "inventory", "as_update", "member"),
+            version_key, "1", label,
+            ("roster", "inventory", "member", "as_update")
+            if body.workflow_id == "device_collection"
+            else ("roster", "inventory", "as_update", "member"),
         )
         return result
     if isinstance(body, ax768.RunInput):

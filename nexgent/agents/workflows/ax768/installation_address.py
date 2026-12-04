@@ -41,45 +41,50 @@ async def search_kakao_address(road):
                         await route.abort()
 
                 await context.route("**/*", read_only)
-                page = await context.new_page()
-                page.set_default_timeout(15000)
-                await page.goto(
-                    "https://map.kakao.com/",
-                    # The textbox exists before Kakao attaches its submit handler.
-                    wait_until="load",
-                )
-                search = page.locator('[id="search.keyword.query"]')
-                await search.fill(road)
-                await search.press("Enter")
-                items = page.locator(ADDRESS_ITEMS)
-                # Kakao keeps a hidden no-results heading ahead of real results.
-                # Only visible outcomes may win the combined wait.
-                no_results = page.get_by_text(
-                    re.compile(r"검색\s+결과가\s+없어요")
-                ).filter(visible=True)
-                await (
-                    items.filter(visible=True)
-                    .first.or_(no_results)
-                    .first.wait_for(state="visible")
-                )
-                if await no_results.is_visible():
-                    raise ValueError(
-                        "카카오맵에서 입력 주소의 검색 결과가 없습니다. 도로명과 건물번호를 확인해 주세요."
+                # Kakao can briefly show "no results" while a submitted search
+                # is settling. Confirm that state in fresh pages before failing.
+                for attempt in range(3):
+                    page = await context.new_page()
+                    page.set_default_timeout(15000)
+                    await page.goto(
+                        "https://map.kakao.com/",
+                        # The textbox exists before Kakao attaches its submit handler.
+                        wait_until="load",
                     )
-                count = await page.locator(
-                    '[id="info.search.address.cnt"]'
-                ).inner_text()
-                rows = await items.evaluate_all(EXTRACT_ADDRESSES)
-                if (
-                    not re.fullmatch(r"[0-9,]+", count)
-                    or int(count.replace(",", "")) != len(rows)
-                    or not 0 < len(rows) <= 20
-                    or await page.locator(
-                        '[id="info.search.address.more"]'
-                    ).is_visible()
-                ):
-                    raise ValueError(LOOKUP_ERROR)
-                return rows
+                    search = page.locator('[id="search.keyword.query"]')
+                    await search.fill(road)
+                    await search.press("Enter")
+                    items = page.locator(ADDRESS_ITEMS)
+                    # Kakao keeps a hidden no-results heading ahead of real results.
+                    # Only visible outcomes may win the combined wait.
+                    no_results = page.get_by_text(
+                        re.compile(r"검색\s+결과가\s+없어요")
+                    ).filter(visible=True)
+                    await (
+                        items.filter(visible=True)
+                        .first.or_(no_results)
+                        .first.wait_for(state="visible")
+                    )
+                    if await no_results.is_visible():
+                        if attempt < 2:
+                            continue
+                        raise ValueError(
+                            "카카오맵에서 입력 주소의 검색 결과가 없습니다. 도로명과 건물번호를 확인해 주세요."
+                        )
+                    count = await page.locator(
+                        '[id="info.search.address.cnt"]'
+                    ).inner_text()
+                    rows = await items.evaluate_all(EXTRACT_ADDRESSES)
+                    if (
+                        not re.fullmatch(r"[0-9,]+", count)
+                        or int(count.replace(",", "")) != len(rows)
+                        or not 0 < len(rows) <= 20
+                        or await page.locator(
+                            '[id="info.search.address.more"]'
+                        ).is_visible()
+                    ):
+                        raise ValueError(LOOKUP_ERROR)
+                    return rows
             finally:
                 await browser.close()
     except (BrowserError, TimeoutError):

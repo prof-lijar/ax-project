@@ -426,6 +426,9 @@ def browser(monkeypatch):
         more=False,
         similar=False,
         no_results=False,
+        no_results_once=False,
+        no_results_first_two=False,
+        page_count=0,
         error=None,
         closed=False,
         route=None,
@@ -471,7 +474,11 @@ def browser(monkeypatch):
 
         async def is_visible(self):
             if self.selector == "no_results":
-                return data.no_results
+                return (
+                    data.no_results
+                    or (data.no_results_once and data.page_count == 1)
+                    or (data.no_results_first_two and data.page_count <= 2)
+                )
             return data.more if ".more" in self.selector else data.similar
 
     class Browser:
@@ -496,6 +503,7 @@ def browser(monkeypatch):
             data.route = handler
 
         async def new_page(self):
+            data.page_count += 1
             return self
 
         def set_default_timeout(self, timeout):
@@ -552,6 +560,23 @@ async def test_browser_requires_complete_address_results_and_closes(browser, fai
     assert not url.query
     assert browser.query == "광명시 시청로 20"
     assert browser.pressed == "Enter"
+    assert browser.page_count == (3 if failure == "no_results" else 1)
+
+
+@pytest.mark.asyncio
+async def test_transient_no_results_retries_in_fresh_page(browser):
+    browser.no_results_once = True
+    assert await address.search_kakao_address("영덕대게로 103-53") == browser.rows
+    assert browser.page_count == 2
+    assert browser.closed
+
+
+@pytest.mark.asyncio
+async def test_two_transient_no_results_allow_third_search(browser):
+    browser.no_results_first_two = True
+    assert await address.search_kakao_address("영덕대게로 103-53") == browser.rows
+    assert browser.page_count == 3
+    assert browser.closed
 
 
 @pytest.mark.asyncio

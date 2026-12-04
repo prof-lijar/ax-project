@@ -33,7 +33,7 @@ const { chromium, expect } = require('playwright/test');
       updateCalls++;
       expect(route.request().postDataJSON()).toEqual({workflow_id:'information_update',message:'이름: 테스트가람\n주소: 테스트길 10\n요청사항: 생년월일 380215로 수정'});
       const stage = {status:'updated',reason:'저장 확인 완료',rows:[6],changes:['생년월일: 380215'],verified:true};
-      await route.fulfill({json:{workflow_id:'information_update',id:'synthetic',region:'영덕',status:'completed',response:'가입자 명부, AS 처리와 마스터페이지 기록을 완료했습니다.',duration_ms:100,receipts:{roster:stage,as_update:{...stage,rows:[8,9]},member_note:{...stage,rows:[12]}}}});
+      await route.fulfill({json:{workflow_id:'information_update',id:'synthetic',region:'영덕',status:'completed',response:'가입자 명부, AS 처리와 마스터페이지 기록을 완료했습니다.',duration_ms:100,receipts:{roster:stage,inventory:{status:'skipped',reason:'대상 없음',rows:[],changes:[],verified:true},as_update:{...stage,rows:[8,9]},member_note:{...stage,rows:[12]}}}});
     });
     await page.route('**/api/ax768/workflow/runs', () => { throw new Error('Extraction must never execute the device workflow'); });
     await page.goto(`${process.env.AX768_PREVIEW_ORIGIN || 'http://127.0.0.1:5173'}/__ax-image-preview`);

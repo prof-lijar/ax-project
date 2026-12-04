@@ -161,6 +161,13 @@ Previously named **Auto Catch**, this button runs a repeating pipeline: **watch 
 Run Agent (auto) also routes the following incoming worksheet commands through
 `POST /api/ax768/runs`. Keep each request in a single message bubble. A slash command can place the action keyword in any field. Keep the remaining worksheet arguments in the order shown below. Multiline registration forms use their heading on the first line.
 
+Incoming messages containing a supported action keyword are sent to AX768 even
+when their fields or serial number are incomplete, or the keyword appears in an
+ordinary sentence. The desktop preserves the message and sends unrecognized
+forms with `workflow_id: "auto"`; the server decides whether to perform a
+workflow or return a clarification. Outgoing and automated messages are still
+excluded. The server owns serial-length and other business validation.
+
 | Command | Fields after the command |
 | --- | --- |
 | 정보수정 | 이름/주소/새 연락처, or 항목/이름/주소/새 값 for 연락처, 생년월일, 이름 or 성별. Use 주소/이름/새 주소 for an address change. |
@@ -194,6 +201,11 @@ Under **Settings → Bizgo**, enter the registered sender number and API key. Fo
 To test recipient routing, enter one or more comma-separated numbers in **Installation test numbers** and enable **Send installation and guardian-addition guides to test numbers only**. The guide goes only to those numbers. A test number matching a guardian stops the send for review. **Bizgo sandbox** is enabled by default. Clear it for delivery to real phones, including test phones. These settings affect phone delivery; the installation API still performs registration. The activity log and the appended SMS notice report test routing, sandbox acceptance or an uncertain SMS outcome. The API's original workflow text and overall outcome remain unchanged. An interrupted or uncertain send is retained for review to prevent duplicate messages.
 
 Each explicit start checks the latest visible message before collecting further changes. Temporary focus recovery continues the current run.
+
+If vision classification reaches the LLM output limit, Run Agent retries once
+with a larger output budget. An unverified screen does not trigger an API call
+or chat reply. A new click on Run Agent (auto) checks the latest visible message
+again, even when the screen has not changed.
 
 Only incoming messages containing supported action keywords enter the workflow queue. Ordinary conversation, outgoing replies and UI changes are ignored. While keyword screening or an API call is running, the watcher continues capturing changed frames. Unscreened frames stay temporarily in memory and are checked in observation order; only matching action captures are saved. The temporary buffer is limited to 128 frames or 64 MiB per chat. If it fills, capture pauses visibly instead of silently discarding observations. Stop/restart clears this temporary buffer.
 

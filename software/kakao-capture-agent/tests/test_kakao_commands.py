@@ -8,7 +8,7 @@ from unittest.mock import Mock
 
 import pytest
 
-from app.api.incoming_llm import IncomingAnalysisError, IncomingMessage, parse_incoming
+from app.api.incoming_llm import IncomingMessage, parse_incoming
 from app.api.operations_client import OperationsResult, OperationsSettings
 from app.api.unified_operations import UnifiedOperationsClient
 from app.api.workflow_requests import extract_sources, kakao_command
@@ -27,9 +27,13 @@ DATE = "2026-11-20"
     [
         ("정보수정/가상인/가상길 1/01000000001", "information_update"),
         ("정보수정/생년월일/가상인/가상길 1/83.01.09", "information_update"),
+        ("정보수정/가입자연락처/가상인/가상길 1/01000000001", "information_update"),
+        ("정보수정/보호자연락처/가상보호/가상길 1/01000000001", "information_update"),
         ("정보수정/이름/가상인/가상길 1/가상림", "information_update"),
         ("정보수정/성별/가상인/가상길 1/여성", "information_update"),
         ("정보수정/주소/가상인/새길 2", "information_update"),
+        ("정보수정/주소/가상인/가상길 1/새길 2", "information_update"),
+        ("정보수정/보호자추가/가상인/가상길 1/가상보호/01000000001/딸", "information_update"),
         (GUARDIAN, "information_update"),
         (GUARDIAN.replace("추가", "수정"), "information_update"),
         ("기기교체/가상인/가상길 1/00001234", "device_replacement"),
@@ -116,7 +120,7 @@ def test_legacy_transcript_of_complete_power_commands_keeps_both_occurrences():
     assert extract_sources(None, incoming, threading.Event()) == [message, message]
 
 
-def test_failed_request_in_burst_leaves_following_requests_ready_after_recovery(queue, monkeypatch):
+def test_failed_request_in_burst_leaves_following_requests_ready_after_recovery(queue):
     jobs = ImageReplyQueue(queue)
     journal = OperationJournal(queue)
     original, _ = jobs.enqueue_pair("chat", b"before", b"burst")
@@ -128,13 +132,12 @@ def test_failed_request_in_burst_leaves_following_requests_ready_after_recovery(
         "kind": "incoming", "sender": "", "is_ai": False,
         "text": [{"text": "전원연결??"}, {"text": manager_command, "sender": "관리인"}],
     }), batch=True)
-    analyze = Mock(side_effect=IncomingAnalysisError("ambiguous analysis"))
-    monkeypatch.setattr("app.automation.unified_workflow.analyze_request", analyze)
     api = Mock()
+    api.run.side_effect = AgentError("server unavailable")
     processor = UnifiedProcessor(journal, api)
-    with pytest.raises(IncomingAnalysisError):
-        processor.answer(None, incoming, first["job_id"], threading.Event(), queue_each_request=True)
-    api.run.assert_not_called()
+    assert processor.answer(None, incoming, first["job_id"], threading.Event(), queue_each_request=True) is None
+    assert api.run.call_count == 1
+    assert api.run.call_args.args[0]["workflow_id"] == "auto"
     jobs.finish(original, "review")
     jobs = ImageReplyQueue(queue)
     sibling = jobs.claim("chat")
@@ -143,10 +146,12 @@ def test_failed_request_in_burst_leaves_following_requests_ready_after_recovery(
     assert journal.get(key + ":sms-routing") == "captured-routing"
     request = kakao_command(manager_command, "관리인")
     assert journal.get(key + ":plan") == [request]
+    api.run.side_effect = None
     api.run.return_value = OperationsResult("completed", "확인")
     cancel = threading.Event()
     assert processor.answer(None, IncomingMessage("incoming", manager_command), key, cancel) == "확인"
-    api.run.assert_called_once_with(request, cancel)
+    assert api.run.call_args.args == (request, cancel)
+    assert api.run.call_count == 2
     jobs.finish(key, "sent")
     assert jobs.claim("chat")["job_id"] == later
 
@@ -178,7 +183,7 @@ def guardian_response():
         "kakao-reply": "가입자 명부와 보호자 연결을 확인했습니다.",
         "receipts": {
             key: {"status": "updated", "verified": True, "rows": [3]}
-            for key in ("roster", "as_update", "member_note")
+            for key in ("roster", "inventory", "as_update", "member_note")
         },
         "sms": {
             "should_send": True,

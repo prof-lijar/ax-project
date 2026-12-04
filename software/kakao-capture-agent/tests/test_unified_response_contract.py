@@ -11,6 +11,7 @@ import pytest
 from app.api.incoming_llm import IncomingMessage
 from app.api.operations_client import OperationsSettings
 from app.api.unified_operations import UnifiedOperationsClient, parse_unified_result
+from app.api.workflow_requests import action_keyword_request
 from app.automation.installation_sms import SMS_UNCERTAIN, InstallationSMS
 from app.automation.unified_workflow import UnifiedProcessor, UnifiedWorkflow
 from app.models import AgentError
@@ -59,6 +60,119 @@ def client_for(body, requests=None):
     return UnifiedOperationsClient(
         OperationsSettings("https://nexgent.test", "admin"), "test", httpx.MockTransport(server)
     )
+
+
+def completed_information_update():
+    message = "정보수정/가입자연락처/이은경/기양영양길 29/01012346260"
+    reply = ("[자동 확인]\n이은경님 정보수정 완료입니다.\n\n■ 반영 영역\n"
+             "가입자 명부 시트 수정 : 패스\n디바이스 설치 시트 수정 : 패스\n"
+             "AS 시트 기재 : 패스\n마스터페이지 정보 수정 : 완료\n\n감사합니다.")
+    def skipped(reason):
+        return {
+            "status": "skipped", "reason": reason, "rows": [], "changes": [], "verified": True,
+        }
+    body = {
+        "workflow_id": "information_update", "api_version": "1", "status": "completed",
+        "verified": True, "ok": True, "id": "7c9ecf10-a0f6-4ee1-a267-7a011484f6e6",
+        "response": reply, "kakao-reply": reply, "issues": [],
+        "sms": {"should_send": False, "recipients": [], "title": "", "text": ""},
+        "receipts": {
+            "roster": skipped("이미 동일한 정보입니다."),
+            "inventory": skipped("기기 시트 보호자 연락처 수정 대상이 아닙니다."),
+            "as_update": skipped("해당 가입자의 정보확인 AS가 없어 건너뛰었습니다."),
+            "member_note": {
+                "status": "updated", "reason": "기존 기록을 보존하고 일반사항을 기재했습니다.",
+                "rows": [23938],
+                "changes": ["2026-12-01 [현지관리자 방문] 정보확인/가입자 전화번호 01012346260로 수정"],
+                "verified": True,
+            },
+        },
+    }
+    return message, body
+
+
+def test_completed_information_update_with_verified_skips_reaches_kakao_reply(queue):
+    message, body = completed_information_update()
+    ImageReplyQueue(queue)
+    requests = []
+    processor = UnifiedProcessor(OperationJournal(queue), client_for(body, requests))
+    reply = processor.answer(
+        None, IncomingMessage("incoming", message, bubbles=(message,)),
+        "job", threading.Event(),
+    )
+    assert reply == body["kakao-reply"]
+    assert requests == [{"source": "kakao", "workflow_id": "information_update", "message": message}]
+
+
+@pytest.mark.parametrize("message", [
+    "고장확인/123",
+    "정보수정/이영희/전화번호 변경",
+    "기기교체 문의가 있습니다?",
+    "위치조정 및 전원연결/박철수/울진군 OO면 OO길 78",
+])
+def test_keyword_mentions_reach_server_clarification(queue, message):
+    ImageReplyQueue(queue)
+    body = envelope("needs_confirmation", None)
+    reply = "[자동 확인]\n요청 양식에 따라 한 건의 작업을 입력해 주세요."
+    body["response"] = body["kakao-reply"] = reply
+    requests = []
+    processor = UnifiedProcessor(OperationJournal(queue), client_for(body, requests))
+    assert processor.answer(
+        None, IncomingMessage("incoming", message, bubbles=(message,)),
+        "job", threading.Event(),
+    ) == reply
+    assert len(requests) == 1
+    assert requests[0]["message"] == message
+    assert requests[0]["source"] == "kakao"
+
+
+def test_auto_keyword_request_accepts_server_resolved_information_update():
+    _, body = completed_information_update()
+    message = "정보수정/이은경/기양영양길 29\n가입자 연락처: 01012346260"
+    request = action_keyword_request(message)
+    assert request["workflow_id"] == "auto"
+    client = UnifiedOperationsClient(OperationsSettings("https://example.test", "admin"), "test")
+    assert client.parse_run_result(body, request).response == body["kakao-reply"]
+
+
+@pytest.mark.parametrize("message", [
+    "정보수정/보호자추가/박정희/시청로 139/강윤정/010-2785-9325/작은딸",
+    "정보수정/보호자연락처/가상인/가상길 15/010-2785-9325",
+])
+def test_guardian_notification_accepts_only_the_requested_sms_number(message):
+    _, body = completed_information_update()
+    body["sms"] = {
+        "should_send": True,
+        "recipients": ["01027859325"],
+        "title": "안내",
+        "text": "앱 설치 안내",
+    }
+    request = {
+        "source": "kakao",
+        "workflow_id": "information_update",
+        "message": message,
+    }
+    client = UnifiedOperationsClient(OperationsSettings("https://example.test", "admin"), "test")
+    accepted = client.parse_run_result(body, request)
+    assert accepted.sms == body["sms"]
+    body["sms"]["recipients"] = ["01099999999"]
+    with pytest.raises(AgentError, match="Invalid guardian addition SMS"):
+        client.parse_run_result(body, request)
+
+
+@pytest.mark.parametrize("invalid", ["missing_inventory", "unverified", "skipped_rows", "skipped_member"])
+def test_information_update_rejects_unverified_completion(invalid):
+    _, body = completed_information_update()
+    if invalid == "missing_inventory":
+        del body["receipts"]["inventory"]
+    elif invalid == "unverified":
+        body["receipts"]["roster"]["verified"] = False
+    elif invalid == "skipped_rows":
+        body["receipts"]["roster"]["rows"] = [4015]
+    else:
+        body["receipts"]["member_note"].update(status="skipped", rows=[])
+    with pytest.raises(AgentError, match="completion lacks verified receipts"):
+        parse_unified_result(body)
 
 
 @pytest.mark.parametrize("workflow", WORKFLOWS)
@@ -134,6 +248,7 @@ def test_http_execution_is_linked_to_exact_sent_text_and_observation(watching, s
                            w.service.stop_input, lambda _: None, w.logs.append, activity=w.logs.append)
     flow.processor_factory = lambda: UnifiedProcessor(flow.journal, client, w.logs.append)
     flow.llm_factory = lambda _: SimpleNamespace(
+        read_latest_bubble=lambda *a: IncomingMessage("incoming", MESSAGE, bubbles=(MESSAGE,)),
         classify_latest=lambda *a: IncomingMessage("incoming", MESSAGE, bubbles=(MESSAGE,))
     )
     flow.clock = lambda: w.now[0]

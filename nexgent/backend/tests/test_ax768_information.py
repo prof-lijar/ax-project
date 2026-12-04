@@ -11,7 +11,7 @@ from conftest import feature_app, authenticated_headers
 PATH='/api/ax768/workflow/information-runs'
 BODY={'workflow_id':'information_update','message':'김하늘 생년월일 380215로 수정'}
 RECEIPT={'status':'updated','reason':'확인','rows':[6],'changes':['생년월일: 380215'],'verified':True}
-RESULT={'region':'영덕','status':'completed','response':'완료','receipts':{key:deepcopy(RECEIPT) for key in ('roster','as_update','member_note')}}
+RESULT={'region':'영덕','status':'completed','response':'완료','receipts':{key:deepcopy(RECEIPT) for key in ('roster','inventory','as_update','member_note')}}
 
 
 def setup(monkeypatch,result=None,version='2',admin=True):
@@ -68,7 +68,7 @@ def test_receipts_enforce_order_and_verification():
     result=deepcopy(RESULT)
     result['receipts']['as_update']={'status':'skipped','reason':'없음','rows':[],'changes':[],'verified':True}
     assert normalize(result)['status']=='completed'
-    for key in ('roster','as_update','member_note'):
+    for key in ('roster','inventory','as_update','member_note'):
         broken=deepcopy(RESULT);broken['receipts'][key]['verified']=False
         with pytest.raises(ValueError): normalize(broken)
     broken=deepcopy(RESULT);broken['receipts']['roster']['rows']=[6,7]
@@ -90,3 +90,18 @@ def test_resolved_region_required_only_after_target_selection():
     with pytest.raises(ValueError): normalize(result)
     result={'status':'blocked','response':'not found','region':None,'receipts':{key:{'status':'skipped','reason':'not run','rows':[],'changes':[],'verified':False} for key in RESULT['receipts']}}
     assert normalize(result)['region'] is None
+
+
+def test_collection_accepts_verified_core_when_as_is_unavailable():
+    order = ("roster", "inventory", "member", "as_update")
+    for as_status, overall in (("blocked", "blocked"), ("unknown", "failed")):
+        receipts = {key: deepcopy(RECEIPT) for key in order}
+        receipts["as_update"] = {
+            "status": as_status, "reason": "AS 요청 결과 미확인",
+            "rows": [], "changes": [], "verified": False,
+        }
+        result = {"region": "광명", "status": overall, "response": "AS 확인 필요",
+                  "receipts": receipts}
+        checked = normalize(result, order, "device_collection")
+        assert checked["receipts"]["member"]["verified"]
+        assert checked["receipts"]["as_update"]["status"] == as_status

@@ -1,11 +1,50 @@
 # AX768 기기교체 with continuing service
 
+## Verified absence of an AS case (2026-12-01)
+
+When the AS search completes and finds no matching 기기교체 case, the graph
+records a verified `skipped` AS receipt. This is a completed replacement when
+the roster, inventory and Master receipts are also verified. The existing Kakao
+reply shows `AS 시트 기재 : 패스`. A failed or uncertain AS read/write still blocks
+or fails the workflow and never receives this completion wording.
+
+The backend's 광명 roster validator previously rejected an `updated` receipt
+although the current graph writes and verifies AJ/AK. It now accepts that
+receipt, so a completed 광명 replacement with no AS case is not converted into
+the generic `[자동 확인] 처리 결과 또는 저장 여부를 확인하지 못했습니다` response.
+
+## Requested S/N zero-padding (2026-12-01)
+
+Replacement commands accept one to eight ASCII digits for the new S/N. The
+workflow left-pads the supplied number to eight digits before exact inventory
+and Master lookup and uses that full value in roster entries, notes and replies.
+For example, `93` means `00000093`; `2197` means `00002197`, not an arbitrary
+device whose serial ends in `2197`. The backend Kakao dispatcher accepts the
+same input lengths. The old device's stored short S/N retains its existing
+IMEI-qualified lookup rule. Inputs longer than eight digits or containing
+non-digits are rejected before writes.
+
+## 광명 replacement receipt and row 34 (2026-12-01)
+
+Update log row 34 exposed a misleading roster `패스` receipt. The 광명 roster's
+V/W device values changed through formulas after the inventory transfer, while
+AJ 교체 상태 and AK 교체일 remained blank. The replacement graph now checks the
+live AJ/AK headers, writes `교체완료` and the Korea replacement date, and verifies
+the cells before reporting the roster stage as updated. It rechecks the planned
+inventory transfer before the first roster write so an already changed installer
+or inventory subscriber cannot leave an avoidable roster-only partial result.
+
+For the reported replacement, the new inventory row confirmed the replacement
+on 2026-11-30. The matching 광명 roster row's AJ/AK cells were reconciled to
+`교체완료` and 2026-11-30. The issue log remains In progress until the corrected
+graph is deployed and a subsequent replacement verifies the new receipt.
+
 Date: 2026-11-23
 
 The AX768 workbench runs the [기기교체 scenario](https://docs.google.com/spreadsheets/d/1zZ_WY1MzgEaY8f4HzaUbKy-ySVxug6lkGQrsBqGSS10/edit#gid=1088145112)
 through the admin/CSRF-protected `POST /api/ax768/runs` endpoint. Select
 **기기교체** and use a message such as
-`기기교체/가상로 8길 58/테스트_김하늘/2197`. The name-first template also accepts
+`기기교체/가상로 8길 58/테스트_김하늘/00302197`. The name-first template also accepts
 a reason before the new serial. For a screenshot, review the locally recognized
 text in the request field. Labeled name, address and replacement S/N lines are
 supported. Sender metadata is optional and ignored; the existing inventory
@@ -15,7 +54,7 @@ installer supplies the manager recorded during replacement.
 
 The four slash-separated fields may appear in any order. The graph identifies
 the standalone 기기교체 action, subscriber name, numbered road or lot address,
-and four- or eight-digit replacement serial. The desktop preserves the original
+and one- to eight-digit replacement serial. The desktop preserves the original
 message; no bubble sender is required. The unified API requires the graph's
 `kakao_version=1` capability.
 The graph resolves the replacement unit's full serial and IMEI in the regional
@@ -32,8 +71,8 @@ regional or AS pass from a completed update. [Kakao worksheet, row 17](https://d
 The graph uses the scenario’s five linked workbooks. One subscriber must match
 across the three regional rosters. A bare road and building number can match
 that whole street address with an administrative prefix and a parenthetical
-building label. Short serials match the last four digits of one inventory
-serial. The old short serial also requires matching roster and inventory IMEIs.
+building label. The requested new serial is left-padded to eight digits and
+matched exactly. The old short serial still requires matching roster and inventory IMEIs.
 A different or blank old inventory subscriber name is accepted when the selected
 S/N and full IMEI match the roster. Without matching IMEI evidence, the name
 check still applies. The new full serial and IMEI must identify an available
@@ -43,7 +82,7 @@ master device.
 | --- | --- | --- |
 | 울진 | Write AH 교체완료, AJ replacement S/N, AK replacement IMEI and a dated AS note. An existing completed AJ/AK identifies the active device for a later swap. | N and P |
 | 영덕 | Replace Y and Z with the replacement S/N and IMEI. | O and P |
-| 광명 | Verify the roster identity and return a verified skip. | N and O |
+| 광명 | Write AJ 교체완료 and AK replacement date; V/W device identity is formula-backed by inventory. | N and O |
 
 The old and new rows on the regional device tab are updated in one Sheets
 batch. Before clearing E–K, the graph reads the old row's E installer. That
@@ -65,7 +104,7 @@ replacement at the previous installation location and prepends the dated
 The dispatcher accepts `workflow_id=device_replacement` and `message`. Legacy
 `manager` is accepted but not forwarded. It checks `replacement_version=1` on the registered
 `ax768_device_replacement` assistant. Each stage returns a receipt. A verified
-inventory transfer has two distinct rows. A verified 광명 roster skip is
+inventory transfer has two distinct rows. A verified 광명 roster write is
 required for completion in that region.
 
 All targets are checked before dispatch. Sheets and the master service commit

@@ -10,7 +10,10 @@ from workflows.ax768 import information_update as flow
 from workflows.ax768.information_policy import (
     GuardianChange,
     InformationPlan,
+    analyzed_kakao_plan,
     grounded_plan,
+    kakao_plan,
+    map_sheet_edits,
 )
 from workflows.ax768.information_sheets import (
     AS_LAYOUT,
@@ -66,6 +69,695 @@ def test_grounding_preserves_zero_and_separates_numbers():
         )
     with pytest.raises(ValueError):
         plan(birthday="381332")
+
+
+def test_master_birthday_uses_existing_century_and_recovers_partial_roster_write():
+    assert flow.master_birthday("960626", "950626", "1995-06-26") == "1996-06-26"
+    assert flow.master_birthday("960626", "960626", "1995-06-26") == "1996-06-26"
+    assert flow.master_birthday("380215", "380214", "1938-02-14") == "1938-02-15"
+    with pytest.raises(ValueError, match="다릅니다"):
+        flow.master_birthday("960626", "940626", "1995-06-26")
+    with pytest.raises(flow.MembersError, match="기존 생년월일"):
+        flow.master_birthday("960626", "950626", None)
+
+
+def test_master_gender_requires_compatible_roster_and_master_values():
+    assert flow.master_gender("남", "여", "F") == "M"
+    assert flow.master_gender("남", "남", "F") == "M"
+    assert flow.master_gender("남", "남", "M") == "M"
+    with pytest.raises(ValueError, match="기존 성별"):
+        flow.master_gender("남", "여", "여자")
+    with pytest.raises(ValueError, match="기존 성별이 다릅니다"):
+        flow.master_gender("남", "", "F")
+
+
+def test_master_phone_requires_compatible_contact_evidence():
+    assert flow.master_phone("01012346260", "010-4800-6260", "01048006260") == "010-1234-6260"
+    assert flow.master_phone("01012346260", "01012346260", "010-4800-6260") == "010-1234-6260"
+    with pytest.raises(ValueError, match="다릅니다"):
+        flow.master_phone("01012346260", "010-9999-6260", "010-4800-6260")
+    with pytest.raises(ValueError, match="확인해 주세요"):
+        flow.master_phone("01012346260", "010-4800-6260", None)
+
+
+@pytest.mark.parametrize(
+    ("region", "column"),
+    [("울진", "P"), ("영덕", "P"), ("광명", "I")],
+)
+def test_non_mobile_contact_uses_home_phone_column(region, column):
+    layout = LAYOUTS[region]
+    before = before_roster(region)
+    before[f"{column}6"] = ""
+    changes = roster_changes(plan(birthday="", new_phone="0547306198"), layout, 6, before)
+    assert changes == [(6, column, "0547306198", False)]
+
+
+@pytest.mark.asyncio
+async def test_subscriber_contact_label_selects_phone_field_without_model(monkeypatch):
+    class NoModel:
+        def __init__(self, *args, **kwargs):
+            raise AssertionError("Known contact label must not call a model")
+
+    monkeypatch.setattr("workflows.ax768.information_policy.OpenAICompatibleChatModel", NoModel)
+    result = await analyzed_kakao_plan(
+        "정보수정/가입자연락처/이은경/기양영양길 29/01012346260"
+    )
+    assert result.name == "이은경"
+    assert result.address == "기양영양길 29"
+    assert result.new_phone == "01012346260"
+    assert roster_changes(
+        result, LAYOUTS["울진"], 4015, {"O4015": "010-4800-6260"}
+    ) == [(4015, "O", "01012346260", False)]
+    guardian = await analyzed_kakao_plan(
+        "정보수정/보호자연락처/이은경/기양영양길 29/01012346260"
+    )
+    assert guardian.guardian.mode == "contact"
+    assert guardian.guardian.name == "이은경"
+
+
+@pytest.mark.asyncio
+async def test_unfamiliar_field_label_uses_bounded_classification(monkeypatch):
+    from types import SimpleNamespace
+
+    from ax_integrations.chat import OpenAICompatibleSettings
+
+    monkeypatch.setattr(
+        "workflows.ax768.information_policy.OpenAICompatibleSettings.from_env",
+        lambda: OpenAICompatibleSettings(
+            base_url="http://localhost:1", model="test", api_key="test"
+        ),
+    )
+
+    class Model:
+        def __init__(self, settings):
+            assert settings.max_attempts == 1
+
+        async def complete_structured(self, messages, **kwargs):
+            assert '"label": "휴대폰번호"' in messages[-1]["content"]
+            assert '"휴대전화"' in messages[-1]["content"]
+            return SimpleNamespace(text='{"columns":["O"]}', finish_reason="stop")
+
+        async def aclose(self):
+            pass
+
+    monkeypatch.setattr("workflows.ax768.information_policy.OpenAICompatibleChatModel", Model)
+    plan = await analyzed_kakao_plan(
+        "정보수정/휴대폰번호/이은경/기양영양길 29/01012346260",
+        ["휴대전화", "생년월일"],
+    )
+    assert plan.sheet_edits[0].label == "휴대폰번호"
+    assert await map_sheet_edits(plan.sheet_edits, {"O": "휴대전화"}) == ["O"]
+
+
+@pytest.mark.asyncio
+async def test_model_cannot_choose_a_column_outside_live_headers(monkeypatch):
+    from types import SimpleNamespace
+
+    from ax_integrations.chat import OpenAICompatibleSettings
+
+    from workflows.ax768.information_policy import SheetEdit
+
+    monkeypatch.setattr(
+        "workflows.ax768.information_policy.OpenAICompatibleSettings.from_env",
+        lambda: OpenAICompatibleSettings(
+            base_url="http://localhost:1", model="test", api_key="test"
+        ),
+    )
+
+    class Model:
+        def __init__(self, settings):
+            pass
+
+        async def complete_structured(self, messages, **kwargs):
+            return SimpleNamespace(text='{"columns":["ZZ"]}', finish_reason="stop")
+
+        async def aclose(self):
+            pass
+
+    monkeypatch.setattr("workflows.ax768.information_policy.OpenAICompatibleChatModel", Model)
+    with pytest.raises(ValueError, match="대응하지 못했습니다"):
+        await map_sheet_edits(
+            [SheetEdit(label="휴대폰번호", value="01012346260")],
+            {"O": "휴대전화"},
+        )
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "message",
+    [
+        "정보수정/이은경/기양영양길 29/가입자연락처/01012346260/생년월일/96.06.26/성별/남성",
+        "정보수정/이은경/기양영양길 29\n가입자 연락처: 01012346260\n생년월일: 96.06.26\n성별: 남성",
+    ],
+)
+async def test_long_information_request_maps_each_field(message):
+    plan = await analyzed_kakao_plan(message, ["휴대전화", "생년월일", "성별"])
+    assert (plan.new_phone, plan.birthday, plan.new_gender) == (
+        "01012346260", "960626", "남"
+    )
+    changes = roster_changes(
+        plan,
+        LAYOUTS["울진"],
+        4015,
+        {"O4015": "010-4800-6260", "E4015": "950626", "F4015": "여"},
+    )
+    assert {(col, value) for _, col, value, _ in changes} == {
+        ("O", "01012346260"), ("E", "960626"), ("F", "남")
+    }
+
+
+@pytest.mark.asyncio
+async def test_long_information_request_rejects_duplicate_field():
+    with pytest.raises(ValueError, match="여러 번"):
+        await analyzed_kakao_plan(
+            "정보수정/이은경/기양영양길 29/연락처/01012346260/가입자연락처/01012346261"
+        )
+
+
+@pytest.mark.asyncio
+async def test_header_mapped_extra_column_is_written_and_verified(monkeypatch):
+    log = []
+    roster = FakeTable(LAYOUTS["영덕"], [person()], before_roster(), log)
+    cases = FakeTable(AS_LAYOUT, [], {}, log)
+    roster.values["P6"] = "기존값"
+
+    async def find(http, plan):
+        return "영덕", roster, cases, person(), []
+
+    async def headers(table):
+        return {"P": "비상연락처"}
+
+    monkeypatch.setattr(flow, "find_roster", find)
+    monkeypatch.setattr(flow, "roster_header_columns", headers)
+    command = "정보수정/김하늘/테스트길 10/비상연락처/01012346260"
+    plan = await analyzed_kakao_plan(command)
+    result = await flow.roster_step(
+        {
+            "source": "kakao",
+            "kakao_version": "1",
+            "information_version": "2",
+            "message": command,
+            "plan": plan.model_dump(),
+            "receipts": {s: flow.receipt() for s in flow.STAGES},
+        }
+    )
+    assert result["receipts"]["roster"]["verified"]
+    assert roster.values["P6"] == "01012346260"
+    assert "비상연락처" in result["context"]["note"]
+
+
+@pytest.mark.asyncio
+async def test_header_mapped_formula_column_blocks_before_write(monkeypatch):
+    log = []
+    roster = FakeTable(LAYOUTS["영덕"], [person()], before_roster(), log)
+    roster.values["P6"] = "=O6"
+    cases = FakeTable(AS_LAYOUT, [], {}, log)
+
+    async def find(http, plan):
+        return "영덕", roster, cases, person(), []
+
+    async def headers(table):
+        return {"P": "비상연락처"}
+
+    monkeypatch.setattr(flow, "find_roster", find)
+    monkeypatch.setattr(flow, "roster_header_columns", headers)
+    command = "정보수정/김하늘/테스트길 10/비상연락처/01012346260"
+    result = await flow.roster_step(
+        {
+            "source": "kakao",
+            "kakao_version": "1",
+            "information_version": "2",
+            "message": command,
+            "plan": (await analyzed_kakao_plan(command)).model_dump(),
+            "receipts": {s: flow.receipt() for s in flow.STAGES},
+        }
+    )
+    assert result["receipts"]["roster"]["status"] == "blocked"
+    assert not log
+
+
+@pytest.mark.asyncio
+async def test_header_mapped_numeric_column_preserves_number_type(monkeypatch):
+    log = []
+    roster = FakeTable(LAYOUTS["영덕"], [person()], before_roster(), log)
+    roster.values["P6"] = 3
+    cases = FakeTable(AS_LAYOUT, [], {}, log)
+
+    async def find(http, plan):
+        return "영덕", roster, cases, person(), []
+
+    async def headers(table):
+        return {"P": "점검횟수"}
+
+    monkeypatch.setattr(flow, "find_roster", find)
+    monkeypatch.setattr(flow, "roster_header_columns", headers)
+    command = "정보수정/김하늘/테스트길 10/점검횟수/4"
+    result = await flow.roster_step(
+        {
+            "source": "kakao",
+            "kakao_version": "1",
+            "information_version": "2",
+            "message": command,
+            "plan": (await analyzed_kakao_plan(command)).model_dump(),
+            "receipts": {s: flow.receipt() for s in flow.STAGES},
+        }
+    )
+    assert result["receipts"]["roster"]["verified"]
+    assert roster.values["P6"] == 4
+    assert type(roster.values["P6"]) is int
+
+
+@pytest.mark.asyncio
+async def test_roster_header_columns_uses_live_group_and_detail_rows():
+    class HeaderTable:
+        width = 3
+
+        async def read(self, ranges):
+            assert ranges == ["A3:C4"]
+            return [[ ["가입자", "보호자1", ""], ["이름", "성명", "연락처"] ]]
+
+    assert await flow.roster_header_columns(HeaderTable()) == {
+        "A": "가입자 이름",
+        "B": "보호자1 성명",
+        "C": "보호자1 연락처",
+    }
+
+
+@pytest.mark.asyncio
+async def test_multiple_fields_reach_roster_and_master_in_one_plan(monkeypatch):
+    log = []
+    roster = FakeTable(LAYOUTS["영덕"], [person()], before_roster(), log)
+    roster.values.update(F3="성별", F6="여")
+    cases = FakeTable(AS_LAYOUT, [], {}, log)
+    member = FakeMember(log)
+
+    async def find(http, plan):
+        return "영덕", roster, cases, person(), []
+
+    async def resolve(rows, selected, region):
+        return flow.identity(rows[0]), None
+
+    monkeypatch.setattr(flow, "find_roster", find)
+    monkeypatch.setattr(flow, "resolve_information_member", resolve)
+    monkeypatch.setattr(flow.AnsimkMembersClient, "from_env", lambda http: member)
+    monkeypatch.setattr(flow, "korea_today", lambda: date(2026, 12, 1))
+    command = (
+        "정보수정/김하늘/테스트길 10/가입자연락처/01000002222/"
+        "생년월일/38.02.15/성별/남성"
+    )
+    plan = await analyzed_kakao_plan(command)
+    state = {
+        "source": "kakao",
+        "kakao_version": "1",
+        "information_version": "2",
+        "message": command,
+        "plan": plan.model_dump(),
+        "region": "영덕",
+        "receipts": {s: flow.receipt() for s in flow.STAGES},
+    }
+    roster_result = await flow.roster_step(state)
+    assert roster_result["receipts"]["roster"]["verified"]
+    assert (roster.values["O6"], roster.values["E6"], roster.values["F6"]) == (
+        "01000002222", "380215", "남"
+    )
+    member_result = await flow.member_step({**state, **roster_result})
+    assert member_result["status"] == "completed"
+    assert member_result["receipts"]["member_note"]["verified"]
+    assert (member.row["mobile"], member.row["birth_date"], member.row["gender"]) == (
+        "010-0000-2222", "1938-02-15", "M"
+    )
+    assert [event for event, _ in log] == ["roster", "member"]
+
+
+@pytest.mark.asyncio
+async def test_member_step_updates_master_contact_after_roster_already_changed(
+    monkeypatch,
+):
+    log = []
+    member = FakeMember(log)
+
+    async def resolve(rows, selected, region):
+        return flow.identity(rows[0]), None
+
+    monkeypatch.setattr(flow, "resolve_information_member", resolve)
+    monkeypatch.setattr(flow.AnsimkMembersClient, "from_env", lambda http: member)
+    command = "정보수정/가입자연락처/김하늘/테스트길 10/01000002222"
+    result = await flow.member_step(
+        {
+            "source": "kakao",
+            "kakao_version": "1",
+            "information_version": "2",
+            "message": command,
+            "plan": (await analyzed_kakao_plan(command)).model_dump(),
+            "region": "영덕",
+            "receipts": {s: flow.receipt() for s in flow.STAGES},
+            "context": {
+                "selected": person(),
+                "roster_old_phone": "01000002222",
+                "note": "2026-12-01 [현지관리자 방문] 정보확인/가입자 전화번호 수정",
+                "guardian_added_to_roster": False,
+            },
+        }
+    )
+    assert result["status"] == "completed"
+    assert member.row["mobile"] == "010-0000-2222"
+    assert result["receipts"]["member_note"]["verified"]
+    assert log[0][1]["mobile"] == "010-0000-2222"
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("mode, command, expected", [
+    ("contact", "정보수정/보호자연락처/이수경/테스트길 10/01033334444", "010-3333-4444"),
+    ("relation", "보호자관계수정/이수경/테스트길 10/딸", "딸"),
+])
+async def test_member_step_verifies_guardian_scenario_write(monkeypatch, mode, command, expected):
+    log = []
+    member = FakeMember(log)
+    guardian = {"id": 91, "full_name": "이수경", "mobile": "010-1111-2222",
+                "wards": [{"id": 12, "relation": "언니"}]}
+
+    async def resolve(rows, selected, region):
+        return flow.identity(rows[0]), None
+
+    async def read_guardian(id):
+        return deepcopy(guardian)
+
+    async def update_mobile(id, mobile):
+        guardian["mobile"] = mobile
+
+    async def update_relation(id, ward, relation):
+        guardian["wards"][0]["relation"] = relation
+
+    member.guardian = read_guardian
+    member.update_guardian_mobile = update_mobile
+    member.link_guardian = update_relation
+    monkeypatch.setattr(flow, "resolve_information_member", resolve)
+    monkeypatch.setattr(flow.AnsimkMembersClient, "from_env", lambda http: member)
+    state = {
+        "source": "kakao", "kakao_version": "1", "information_version": "2",
+        "message": command, "plan": (await analyzed_kakao_plan(command)).model_dump(),
+        "region": "영덕", "receipts": {s: flow.receipt() for s in flow.STAGES},
+        "context": {"selected": person(), "note": "2026-12-01 정보수정 보호자",
+                    "guardian_target": {"member_id": 12, "guardian_id": 91,
+                                        "old_phone": "010-1111-2222", "old_relation": "언니"}},
+    }
+    result = await flow.member_step(state)
+    assert result["status"] == "completed", result["response"]
+    assert result["receipts"]["member_note"]["verified"]
+    if mode == "contact":
+        assert guardian["mobile"] == expected
+        assert result["sms"]["recipients"] == ["01033334444"]
+    else:
+        assert guardian["wards"][0]["relation"] == expected
+        assert not result.get("sms", {}).get("should_send")
+
+
+@pytest.mark.asyncio
+async def test_guardian_inventory_updates_only_matching_subscriber_and_guardian(monkeypatch):
+    from types import SimpleNamespace
+
+    values = {"H2": "김하늘", "I2": "이수경", "K2": "010-1111-2222",
+              "H3": "김하늘", "I3": "다른보호", "K3": "010-7777-8888"}
+    writes = []
+
+    class Inventory:
+        async def matching_rows(self, column, matches):
+            assert column == "H"
+            return [row for row in (2, 3) if matches(values[f"H{row}"])]
+
+        async def cells(self, addresses, render="FORMULA"):
+            return {address: values[address] for address in addresses}
+
+        async def write(self, before, changes):
+            writes.extend(changes)
+            values.update({f"{col}{row}": value for row, col, value, _ in changes})
+
+    async def table(*args):
+        return Inventory()
+
+    monkeypatch.setattr(flow, "inventory_table", table)
+    monkeypatch.setattr(flow, "person_sheets_client", lambda http: SimpleNamespace(token_provider=None))
+    targets = await flow.guardian_inventory_targets(
+        None, "영덕", person(), "이수경", "010-1111-2222", "01033334444"
+    )
+    assert list(targets) == [2]
+    command = "정보수정/보호자연락처/이수경/테스트길 10/01033334444"
+    result = await flow.inventory_step({
+        "source": "kakao", "kakao_version": "1", "message": command,
+        "plan": (await analyzed_kakao_plan(command)).model_dump(),
+        "region": "영덕", "context": {"inventory_before": targets},
+        "receipts": {s: flow.receipt() for s in flow.STAGES},
+    })
+    assert result["receipts"]["inventory"]["verified"]
+    assert writes == [(2, "K", "01033334444", False)]
+    assert values["K3"] == "010-7777-8888"
+
+
+@pytest.mark.asyncio
+async def test_header_mapped_guardian_contact_uses_cross_system_path(monkeypatch):
+    log = []
+    roster = FakeTable(LAYOUTS["영덕"], [person()], before_roster(), log)
+    roster.values.update(T6="이수경", U6="010-1111-2222", V6="언니")
+    cases = FakeTable(AS_LAYOUT, [], {}, log)
+
+    async def find(http, plan):
+        return "영덕", roster, cases, person(), []
+
+    async def headers(table):
+        return {"U": "보호자2 연락처"}
+
+    async def target(http, selected, region, change, old_phone, old_relation):
+        assert (change.name, old_phone, old_relation) == (
+            "이수경", "010-1111-2222", "언니"
+        )
+        return {"member_id": 12, "guardian_id": 91,
+                "old_phone": old_phone, "old_relation": old_relation}
+
+    async def inventory(http, region, selected, name, old_phone, new_phone):
+        assert (name, new_phone) == ("이수경", "01033334444")
+        return {}
+
+    monkeypatch.setattr(flow, "find_roster", find)
+    monkeypatch.setattr(flow, "roster_header_columns", headers)
+    monkeypatch.setattr(flow, "guardian_master_target", target)
+    monkeypatch.setattr(flow, "guardian_inventory_targets", inventory)
+    command = "정보수정/김하늘/테스트길 10/보호자2 연락처/01033334444"
+    result = await flow.roster_step({
+        "source": "kakao", "kakao_version": "1", "information_version": "2",
+        "message": command, "plan": (await analyzed_kakao_plan(command)).model_dump(),
+        "receipts": {s: flow.receipt() for s in flow.STAGES},
+    })
+    assert result["receipts"]["roster"]["verified"], result.get("response", "")
+    assert result["plan"]["guardian"]["mode"] == "contact"
+    assert roster.values["U6"] == "01033334444"
+
+
+@pytest.mark.asyncio
+async def test_guardian_lookup_requires_one_address_and_slot_match(monkeypatch):
+    log = []
+    roster = FakeTable(LAYOUTS["영덕"], [], before_roster(), log)
+    roster.values.update(T6="이수경", U6="010-1111-2222", V6="언니")
+    cases = FakeTable(AS_LAYOUT, [], {}, log)
+
+    async def matching_rows(column, matches):
+        return [6] if matches(str(roster.values.get(f"{column}6", ""))) else []
+
+    roster.matching_rows = matching_rows
+    empty = {region: FakeTable(LAYOUTS[region], [], {}, log)
+             for region in ("울진", "광명")}
+    async def no_matches(column, matches):
+        return []
+    for table in empty.values():
+        table.matching_rows = no_matches
+    monkeypatch.setattr(flow, "tables", lambda http, region: (
+        roster if region == "영덕" else empty[region], cases))
+    command = "정보수정/보호자연락처/이수경/테스트길 10/01033334444"
+    plan = await analyzed_kakao_plan(command)
+    region, _, _, selected, _ = await flow.find_roster(None, plan)
+    assert region == "영덕"
+    assert selected["guardian_slot"] == LAYOUTS["영덕"].guardians[1]
+    roster.values["Q6"] = "이수경"
+    with pytest.raises(ValueError, match="여러 칸"):
+        await flow.find_roster(None, plan)
+
+
+@pytest.mark.asyncio
+async def test_guardian_master_preflight_requires_existing_subscriber_link(monkeypatch):
+    member = FakeMember([])
+    guardian = {"id": 91, "full_name": "이수경", "mobile": "010-1111-2222",
+                "wards": [{"id": 12, "relation": "언니"}]}
+
+    async def resolve(rows, selected, region):
+        return flow.identity(rows[0]), None
+
+    async def search_guardians(name):
+        return [deepcopy(guardian)]
+
+    async def read_guardian(id):
+        return deepcopy(guardian)
+
+    member.search_guardians = search_guardians
+    member.guardian = read_guardian
+    monkeypatch.setattr(flow, "resolve_information_member", resolve)
+    monkeypatch.setattr(flow.AnsimkMembersClient, "from_env", lambda http: member)
+    change = GuardianChange(mode="contact", current_phone="", name="이수경",
+                            phone="01033334444", relationship="")
+    result = await flow.guardian_master_target(
+        None, person(), "영덕", change, "010-1111-2222", "언니"
+    )
+    assert result["guardian_id"] == 91
+    guardian["wards"] = [{"id": 13, "relation": "언니"}]
+    with pytest.raises(ValueError, match="연결된 보호자"):
+        await flow.guardian_master_target(
+            None, person(), "영덕", change, "010-1111-2222", "언니"
+        )
+
+
+@pytest.mark.asyncio
+async def test_member_step_updates_master_name_and_address(monkeypatch):
+    log = []
+    member = FakeMember(log)
+
+    async def resolve(rows, selected, region):
+        return flow.identity(rows[0]), None
+
+    monkeypatch.setattr(flow, "resolve_information_member", resolve)
+    monkeypatch.setattr(flow.AnsimkMembersClient, "from_env", lambda http: member)
+    command = "정보수정/김하늘/테스트길 10/이름/김바다/주소/가상로 20"
+    plan = await analyzed_kakao_plan(command)
+    result = await flow.member_step(
+        {
+            "source": "kakao",
+            "kakao_version": "1",
+            "information_version": "2",
+            "message": command,
+            "plan": plan.model_dump(),
+            "region": "영덕",
+            "receipts": {s: flow.receipt() for s in flow.STAGES},
+            "context": {
+                "selected": person(),
+                "roster_after": {"C6": "김바다"},
+                "note": "2026-12-01 [현지관리자 방문] 정보확인/이름·주소 수정",
+                "guardian_added_to_roster": False,
+            },
+        }
+    )
+    assert result["status"] == "completed"
+    assert member.row["full_name"] == "김바다"
+    assert member.row["address"] == "가상로 20"
+    assert result["receipts"]["member_note"]["verified"]
+
+
+@pytest.mark.asyncio
+async def test_member_step_updates_master_birthday_and_note_after_roster_already_changed(
+    monkeypatch,
+):
+    log = []
+    member = FakeMember(log)
+    member.row["birth_date"] = "1995-06-26"
+
+    async def resolve(rows, selected, region):
+        return flow.identity(rows[0]), None
+
+    monkeypatch.setattr(flow, "resolve_information_member", resolve)
+    monkeypatch.setattr(flow.AnsimkMembersClient, "from_env", lambda http: member)
+    state = {
+        "source": "kakao",
+        "kakao_version": "1",
+        "information_version": "2",
+        "message": "정보수정/생년월일/김하늘/테스트길 10/96.06.26",
+        "plan": kakao_plan("정보수정/생년월일/김하늘/테스트길 10/96.06.26").model_dump(),
+        "region": "영덕",
+        "receipts": {s: flow.receipt() for s in flow.STAGES},
+        "context": {
+            "selected": person(),
+            "roster_old_birthday": "960626",
+            "note": "2026-11-27 [현지관리자 방문] 정보확인/생년월일 960626로 수정",
+            "guardian_added_to_roster": False,
+        },
+    }
+    result = await flow.member_step(state)
+    assert result["status"] == "completed"
+    assert member.row["birth_date"] == "1996-06-26"
+    assert result["receipts"]["member_note"]["verified"]
+    assert len(log) == 1
+    assert log[0][1] == {
+        "birth_date": "1996-06-26",
+        "general_notes": member.row["general_notes"],
+    }
+
+
+@pytest.mark.asyncio
+async def test_member_step_updates_master_gender_after_roster_already_changed(
+    monkeypatch,
+):
+    log = []
+    member = FakeMember(log)
+
+    async def resolve(rows, selected, region):
+        return flow.identity(rows[0]), None
+
+    monkeypatch.setattr(flow, "resolve_information_member", resolve)
+    monkeypatch.setattr(flow.AnsimkMembersClient, "from_env", lambda http: member)
+    command = "정보수정/성별/김하늘/테스트길 10/남성"
+    state = {
+        "source": "kakao",
+        "kakao_version": "1",
+        "information_version": "2",
+        "message": command,
+        "plan": kakao_plan(command).model_dump(),
+        "region": "영덕",
+        "receipts": {s: flow.receipt() for s in flow.STAGES},
+        "context": {
+            "selected": person(),
+            "roster_old_gender": "남",
+            "note": "2026-11-27 [현지관리자 방문] 정보확인/성별 남로 수정",
+            "guardian_added_to_roster": False,
+        },
+    }
+    result = await flow.member_step(state)
+    assert result["status"] == "completed"
+    assert member.row["gender"] == "M"
+    assert result["receipts"]["member_note"]["verified"]
+    assert log[0][1] == {"gender": "M", "general_notes": member.row["general_notes"]}
+
+
+@pytest.mark.asyncio
+async def test_member_gender_readback_failure_is_unknown(monkeypatch):
+    log = []
+    member = FakeMember(log)
+
+    async def resolve(rows, selected, region):
+        return flow.identity(rows[0]), None
+
+    async def ignored_gender(id, fields):
+        log.append(("member", fields))
+        member.row["general_notes"] = fields["general_notes"]
+
+    member.update_member_fields = ignored_gender
+    monkeypatch.setattr(flow, "resolve_information_member", resolve)
+    monkeypatch.setattr(flow.AnsimkMembersClient, "from_env", lambda http: member)
+    command = "정보수정/성별/김하늘/테스트길 10/남성"
+    result = await flow.member_step(
+        {
+            "source": "kakao",
+            "kakao_version": "1",
+            "information_version": "2",
+            "message": command,
+            "plan": kakao_plan(command).model_dump(),
+            "region": "영덕",
+            "receipts": {s: flow.receipt() for s in flow.STAGES},
+            "context": {
+                "selected": person(),
+                "roster_old_gender": "여",
+                "note": "2026-11-27 [현지관리자 방문] 정보확인/성별 남로 수정",
+                "guardian_added_to_roster": False,
+            },
+        }
+    )
+    assert result["status"] == "failed"
+    assert result["receipts"]["member_note"]["status"] == "unknown"
+    assert member.row["gender"] == "F"
 
 
 @pytest.mark.asyncio
@@ -132,8 +824,106 @@ def test_guardian_add_preserves_existing_and_uses_empty_slot():
     before.update(U6="010-0000-6666", V6="며느님")
     assert roster_changes(p, l, 6, before) == [(6, "E", "380215", False)]
     before.update(U6="010-0000-7777")
+    assert roster_changes(p, l, 6, before) == [(6, "E", "380215", False)]
+
+
+@pytest.mark.asyncio
+async def test_scenario_guardian_commands_keep_address_and_target_person():
+    contact = await analyzed_kakao_plan(
+        "정보수정/보호자연락처/이수경/헌릉로8길58/01048006266"
+    )
+    relation = await analyzed_kakao_plan(
+        "보호자관계수정/이수경/헌릉로8길58/딸"
+    )
+    added = await analyzed_kakao_plan(
+        "보호자 추가/이은경/헌릉로8길58/이수경/01012345678/언니"
+    )
+    prefixed_add = await analyzed_kakao_plan(
+        "정보수정/보호자추가/이은경/헌릉로8길58/이수경/01012345678/언니"
+    )
+    assert (contact.name, contact.address, contact.guardian.mode) == (
+        "이수경", "헌릉로8길58", "contact"
+    )
+    assert (relation.name, relation.guardian.relationship) == ("이수경", "딸")
+    assert (added.name, added.address, added.guardian.name) == (
+        "이은경", "헌릉로8길58", "이수경"
+    )
+    assert prefixed_add == added
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    ("field", "value", "attribute", "expected"),
+    [
+        ("가입자연락처", "01012346260", "new_phone", "01012346260"),
+        ("생년월일", "96.06.26", "birthday", "960626"),
+        ("이름", "이수경", "new_name", "이수경"),
+        ("성별", "남성", "new_gender", "남"),
+        ("주소", "헌릉로8길58", "new_address", "헌릉로8길58"),
+    ],
+)
+async def test_field_first_information_commands_keep_existing_address(
+    field, value, attribute, expected
+):
+    plan = await analyzed_kakao_plan(
+        f"정보수정/{field}/이은경/기양영양길 29/{value}"
+    )
+    assert plan.name == "이은경" and plan.address == "기양영양길 29"
+    assert getattr(plan, attribute) == expected
+
+
+@pytest.mark.asyncio
+async def test_reported_address_command_reaches_roster_planning():
+    state = await flow.plan_step({
+        "source": "kakao", "kakao_version": "1", "information_version": "2",
+        "message": "정보수정/주소/이은경/기양영양길 29/헌릉로8길58",
+    })
+    assert state["status"] == "running"
+    assert state["plan"]["name"] == "이은경"
+    assert state["plan"]["address"] == "기양영양길 29"
+    assert state["plan"]["new_address"] == "헌릉로8길58"
+    assert all(value["status"] == "skipped" for value in state["receipts"].values())
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize(
+    "message",
+    [
+        "정보수정/주소/이은경/기양영양길 29/주소아님",
+        "정보수정/보호자추가/이은경/기양영양길 29/이수경/잘못된번호/언니",
+        "정보수정/보호자추가/이은경/주소아님/이수경/01012345678/언니",
+    ],
+)
+async def test_field_first_information_commands_reject_bad_inputs(message):
     with pytest.raises(ValueError):
-        roster_changes(p, l, 6, before)
+        await analyzed_kakao_plan(message)
+
+
+@pytest.mark.parametrize("region", ["울진", "영덕", "광명"])
+def test_guardian_contact_and_relationship_use_selected_slot(region):
+    layout = LAYOUTS[region]
+    slot = layout.guardians[-1] if region == "광명" else layout.guardians[1]
+    before = before_roster(region)
+    before.update({f"{slot[0]}6": "이수경", f"{slot[1]}6": "010-1111-2222",
+                   f"{slot[2]}6": "언니"})
+    common = {"name": "이수경", "address": "헌릉로8길58", "current_phone": "",
+              "birthday": "", "new_phone": "", "visit_date": "", "memo": "",
+              "blocked_reason": ""}
+    from workflows.ax768.information_policy import KakaoInformationPlan
+    contact = KakaoInformationPlan(**common, guardian=GuardianChange(
+        mode="contact", current_phone="", name="이수경", phone="01033334444",
+        relationship=""))
+    relation = KakaoInformationPlan(**common, guardian=GuardianChange(
+        mode="relation", current_phone="", name="이수경", phone="",
+        relationship="딸"))
+    assert roster_changes(contact, layout, 6, before, slot) == [
+        (6, slot[1], "01033334444", False)
+    ]
+    assert roster_changes(relation, layout, 6, before, slot) == [
+        (6, slot[2], "딸", False)
+    ]
+    with pytest.raises(ValueError, match="보호자 칸"):
+        roster_changes(contact, layout, 6, before)
 
 
 def test_guardian_replace_requires_existing_unique_phone():
@@ -200,6 +990,9 @@ class FakeMember:
             "id": 12,
             "full_name": "김하늘",
             "address": "테스트길 10",
+            "birth_date": "1938-02-14",
+            "gender": "F",
+            "mobile": "010-0000-1111",
             "general_notes": "2026-10-01 기존 메모",
         }
 
@@ -215,6 +1008,12 @@ class FakeMember:
     async def write_notes(self, id, notes):
         self.log.append(("member", notes))
         self.row["general_notes"] = notes
+        if self.fail:
+            raise flow.MembersError("dispatched timeout")
+
+    async def update_member_fields(self, id, fields):
+        self.log.append(("member", fields))
+        self.row.update(fields)
         if self.fail:
             raise flow.MembersError("dispatched timeout")
 
@@ -363,6 +1162,24 @@ async def test_table_write_checks_readback_and_exact_updatecells_mask():
         await table.write(
             {"C6": "다른사람", "E6": "380214"}, [(6, "E", "030215", False)]
         )
+
+
+@pytest.mark.asyncio
+async def test_table_write_preserves_numeric_cell_type():
+    class Client:
+        async def _request(self, method, suffix, **kw):
+            if method == "POST":
+                cell = kw["json"]["requests"][0]["updateCells"]
+                assert cell["fields"] == "userEnteredValue"
+                assert cell["rows"][0]["values"][0]["userEnteredValue"] == {
+                    "numberValue": 4
+                }
+                return {}
+            return {"valueRanges": [{"values": [["김하늘"]]}, {"values": [[4]]}]}
+
+    table = Table(Client(), 12, 6, LAYOUTS["영덕"])
+    table.title = "'영덕'"
+    await table.write({"C6": "김하늘", "P6": 3}, [(6, "P", 4, False)])
 
 
 @pytest.mark.asyncio
@@ -702,8 +1519,13 @@ async def test_address_conflict_does_not_rewrite_notes_or_erase_sheet_success(
 @pytest.fixture
 def kakao(monkeypatch, tmp_path):
     monkeypatch.setenv("AX768_ANSIMK_SESSION_FILE", str(tmp_path / "session"))
+    async def verified_fixture_address(address):
+        return address, None
+
+    monkeypatch.setattr(flow, "verify_new_address", verified_fixture_address)
     log, roster, _cases, member = setup(monkeypatch, as_rows=[])
     roster.values["F3"] = "성별"
+    roster.values["F6"] = "여"
     member.row["mobile"] = person()["phone"]
     guardians = {}
 
@@ -753,11 +1575,12 @@ def kakao(monkeypatch, tmp_path):
         ("정보수정/이름/김하늘/테스트길 10/김바다", "C6", "김바다"),
         ("정보수정/성별/김하늘/테스트길 10/남성", "F6", "남"),
         ("정보수정/주소/김하늘/가상로8길60", "H6", "가상로8길60"),
+        ("정보수정/주소/김하늘/테스트길 10/가상로8길60", "H6", "가상로8길60"),
         ("보호자 수정/테스트길 10/김하늘/김보호/01000005555/언니", "R6", "01000005555"),
     ],
 )
 async def test_kakao_information_command(kakao, command, cell, value):
-    invoke, log, roster, _, _ = kakao
+    invoke, log, roster, member, _ = kakao
     roster.values.update(Q6="김보호", R6="01000004444", S6="딸")
     result = await invoke(command)
     assert result["status"] == "completed", result["response"]
@@ -766,6 +1589,42 @@ async def test_kakao_information_command(kakao, command, cell, value):
     assert all(value["verified"] for value in result["receipts"].values())
     assert [event for event, _ in log] == ["roster", "member"]
     assert not result["sms"]["should_send"]
+    if cell == "O6":
+        assert flow.phone(member.row["mobile"]) == flow.phone(value)
+
+
+@pytest.mark.asyncio
+async def test_verified_new_address_is_written_to_roster_and_master(kakao, monkeypatch):
+    invoke, log, roster, member, _ = kakao
+
+    async def verified(address):
+        assert address == "현릉로8길58"
+        return "서울 서초구 헌릉로8길 58", {
+            "original": address,
+            "corrected": "서울 서초구 헌릉로8길 58",
+            "reason": "카카오맵 단일 검색 결과와 도로명 오타를 확인했습니다.",
+        }
+
+    monkeypatch.setattr(flow, "verify_new_address", verified)
+    result = await invoke("정보수정/주소/김하늘/테스트길 10/현릉로8길58")
+    assert result["status"] == "completed", result["response"]
+    assert result["new_address_review"]["corrected"] == "서울 서초구 헌릉로8길 58"
+    assert roster.values["H6"] == member.row["address"] == "서울 서초구 헌릉로8길 58"
+    assert [event for event, _ in log] == ["roster", "member"]
+
+
+@pytest.mark.asyncio
+async def test_unverified_new_address_blocks_before_any_write(kakao, monkeypatch):
+    invoke, log, roster, _, _ = kakao
+
+    async def unverified(address):
+        raise ValueError("새 주소를 카카오맵의 단일 도로명주소로 확인하지 못했습니다.")
+
+    monkeypatch.setattr(flow, "verify_new_address", unverified)
+    result = await invoke("정보수정/주소/김하늘/테스트길 10/현릉로8길58")
+    assert result["status"] == "blocked"
+    assert "새 주소 확인" in result["receipts"]["roster"]["reason"]
+    assert roster.values["H6"] == "테스트길 10" and log == []
 
 
 @pytest.mark.asyncio
@@ -783,6 +1642,18 @@ async def test_kakao_guardian_add_checks_master_before_returning_guide(kakao):
     assert (
         replay["status"] == "completed" and not replay["sms"]["should_send"] and not log
     )
+
+
+@pytest.mark.asyncio
+async def test_prefixed_guardian_add_uses_same_verified_steps_and_sms(kakao):
+    invoke, log, _, _, guardians = kakao
+    result = await invoke(
+        "정보수정/보호자추가/김하늘/테스트길 10/김보호/010-0000-5555/언니"
+    )
+    assert result["status"] == "completed", result["response"]
+    assert guardians[91]["wards"] == [{"id": 12, "relation": "언니"}]
+    assert [event for event, _ in log] == ["roster", "create", "link", "member"]
+    assert result["sms"]["recipients"] == ["01000005555"]
 
 
 @pytest.mark.asyncio
@@ -816,3 +1687,29 @@ async def test_kakao_guardian_modification_requires_one_matching_name(kakao):
     roster.values.update(Q6="김보호", T6="김보호")
     result = await invoke("보호자 수정/테스트길 10/김하늘/김보호/01000005555/언니")
     assert result["status"] == "blocked" and not log
+
+
+@pytest.mark.asyncio
+async def test_roster_review_uses_current_old_building_and_model_selection(monkeypatch):
+    request = await analyzed_kakao_plan("정보수정/주소/가상민/가상길 18/목적길 27")
+    cases = FakeTable(AS_LAYOUT, [], {}, [])
+    def tables(http, region):
+        layout = LAYOUTS[region]
+        table = FakeTable(layout, [], {
+            f"{layout.name}8": "가상인", f"{layout.address}8": "실제도로 18",
+            f"{layout.phone}8": "",
+        }, [])
+        async def scan(column, accepts):
+            assert column == layout.address and not accepts("목적길 27")
+            return [8] if region == "영덕" and accepts("실제도로 18") else []
+        table.matching_rows = scan
+        return table, cases
+    async def review(name, address, candidates):
+        assert (name, address) == ("가상민", "가상길 18")
+        assert [(row["name"], row["address"]) for row in candidates] == [("가상인", "실제도로 18")]
+        return candidates[0], "모델의 비교 근거"
+    monkeypatch.setattr(flow, "tables", tables)
+    monkeypatch.setattr(flow, "review_roster_identity", review)
+    region, _, _, selected, _ = await flow.find_roster(None, request)
+    assert (region, selected["row"], selected["name"]) == ("영덕", 8, "가상인")
+    assert selected["roster_identity_review"]["reference_name"] == "가상민"

@@ -1,6 +1,7 @@
 """Prepare the regional roster and a single atomic two-row inventory transfer."""
 
 import re
+from datetime import date
 
 from workflows.ax768.collection_sheets import (
     REGIONS,
@@ -43,6 +44,8 @@ async def resolve_roster(http, token, request):
                 "AS4": "비고",
             }
         )
+    elif region == "광명":
+        headers.update({"AJ3": "교체 상태", "AK3": "교체일"})
     table.layout.headers.update(headers)
     await table.check_headers()
     row = item["row"]
@@ -175,7 +178,8 @@ async def replacement_roster_plan(resolved, new_sn, new_imei, today):
     elif region == "영덕":
         desired = {cfg.serial: new_sn, cfg.imei: new_imei}
     else:
-        desired = {}
-    if not desired:
-        return SheetPlan(table, {}, resolved.identity, [], [item["row"]], [])
+        desired = {
+            "AJ": "교체완료",
+            "AK": (today - date(1899, 12, 30)).days,
+        }
     return await plan_row(table, item["row"], resolved.identity, desired, list(desired))

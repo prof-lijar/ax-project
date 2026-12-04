@@ -1,5 +1,7 @@
 # AX Project Documentation
 
+- [AX768 information new-address verification](08-implementation/ax768-information-new-address-verification.md): live map and structured LLM road-typo review before roster and Master writes.
+
 - [AX768 desktop response contract](../agents/docs/ax768-desktop-response-contract.md): shared response formatting, structured failures, production desktop parser checks and backend activation.
 
 - [Kakao worksheet commands, 2026-11-25](../agents/docs/ax768-unified-kakaotalk-api.md#kakao-worksheet-commands-2026-11-25) covers the six additional workflows, sender and date requirements, verified replies and guardian messaging.
