@@ -134,11 +134,24 @@ async def test_address_column_scope_and_cell_offsets(columns):
     ]
 
 
+def test_address_case_uses_production_uljin_roster_despite_stale_settings(monkeypatch):
+    workflow = importlib.import_module("workflows.ax768.graph")
+    monkeypatch.setenv("AX768_GOOGLE_AUTH_MODE", "service_account")
+    monkeypatch.setenv("AX768_GOOGLE_CREDENTIALS_FILE", "/fake.json")
+    monkeypatch.setenv("AX768_CASE_2_2_SPREADSHEET", "retired-copy")
+    monkeypatch.setenv("AX768_CASE_2_2_SHEET_ID", "42")
+    client = workflow.address_sheets_client(None)
+    assert (
+        client.base.rsplit("/", 1)[-1] == "1_jIWvIxH__3WinUn82FIxqIHElAM3EO6OLVAeLpp8WA"
+    )
+    assert client.search_sheet_id == 177570717
+
+
 @pytest.mark.asyncio
 async def test_case_2_2_uses_own_client_and_no_model(monkeypatch):
     workflow = importlib.import_module("workflows.ax768.graph")
-    monkeypatch.setenv("AX768_CASE_2_2_SPREADSHEET", "address-file")
-    monkeypatch.setenv("AX768_CASE_2_2_SHEET_ID", "42")
+    monkeypatch.delenv("AX768_CASE_2_2_SPREADSHEET", raising=False)
+    monkeypatch.delenv("AX768_CASE_2_2_SHEET_ID", raising=False)
     monkeypatch.setenv("AX768_GOOGLE_AUTH_MODE", "service_account")
     monkeypatch.setenv("AX768_GOOGLE_CREDENTIALS_FILE", "/fake.json")
     monkeypatch.delenv("AX768_SPREADSHEET", raising=False)
@@ -386,9 +399,7 @@ async def test_unverified_row_highlight_is_not_completed(monkeypatch):
 
 @pytest.mark.asyncio
 @pytest.mark.parametrize("case_id", ["2.2", "2.3", "4.3", "6.3"])
-async def test_search_rejects_unexpected_highlight_receipt(
-    monkeypatch, case_id
-):
+async def test_search_rejects_unexpected_highlight_receipt(monkeypatch, case_id):
     workflow = importlib.import_module("workflows.ax768.graph")
 
     class Client:

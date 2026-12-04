@@ -1,0 +1,13 @@
+{
+  "task": "Extend grounded LLM road-name typo review to all AX768 subscriber-address workflows",
+  "acceptance": [
+    "Loss, collection, replacement, installation confirmation and information/guardian updates resolve 현릉로8길58 against a same-name 헌릉로8길58 record",
+    "New installation uses verified existing roster spelling for dependent registration",
+    "Ordinary matches take priority; conflicting numbers, units, names and ambiguous rows never authorize corrections",
+    "Original messages and stored addresses are preserved; canonical roster address is handed downstream",
+    "Existing location/power correction remains functional; serial-only fault confirmation needs no address change"
+  ],
+  "status": "implemented and verified locally; deployment pending",
+  "validation": {"ax768_unit_tests": 949, "backend_tests": 282, "live_read_only": "Both spellings resolved to 울진 roster row 4015; typo approved by configured LLM"},
+  "deployment": "Agent Server source copied into image; rebuild required; no live business writes authorized"
+}

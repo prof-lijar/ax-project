@@ -13,12 +13,12 @@ def payload():
     return {'member_note': {'status':'saved','member_id':12,'name':'김순옥','address':'울진북로164','note':'2026-11-04 [현지관리자 방문] 기기위치조정','verified':True,'candidates':[]}, 'signal': {'status':'connected','imei_column':'AA','imei':'861212072106726','sn':'00300016','connected':True,'fresh':True}, 'status': 'completed', 'response': 'AS 80행', 'parsed': {'name': '김순옥', 'lookup_name': '김순옥', 'address': '울진북로 164'}, 'roster': match, 'as_lookup': {**match, 'row': 80, 'sheet_alias': 'AS'}, 'attempts': [], 'candidates': [], 'notices': [], 'as_update': {'status':'updated','row':80,'date':'2026-11-04','changes':[{'column':'S','value':'처리완료'},{'column':'X','value':'2026-11-04'}],'y_action':'unchanged','verified':True,'reason':'saved'}}
 
 
-def setup(monkeypatch, *, admin=True, result=None, schema_status=200, version='5', error=False):
+def setup(monkeypatch, *, admin=True, result=None, schema_status=200, version='5', note_mode='prepend', error=False):
     requests=[]
     async def upstream(request):
         if request.method == 'GET':
             assert request.url.path == f'/assistants/{ASSISTANT_ID}/schemas'
-            return httpx.Response(schema_status, json={'input_schema': {'properties': {'workflow_version': {'const': version}}}})
+            return httpx.Response(schema_status, json={'input_schema': {'properties': {'workflow_version': {'const': version}, 'member_note_mode': {'const': note_mode}}}})
         requests.append(request)
         if error: raise httpx.ReadTimeout('timeout', request=request)
         return httpx.Response(200, json=payload() if result is None else result)
@@ -198,6 +198,75 @@ def test_unknown_member_write_retains_verified_as_result():
     assert normalized['member_note']['status']=='unknown'
 
 
-def test_no_member_write_after_failed_as():
+def test_failed_as_member_receipt_requires_matching_target_row():
     result=payload();result.update(status='failed',as_update={'status':'failed','verified':False})
     with pytest.raises(ValueError):normalize(result)
+
+
+@pytest.mark.parametrize('master,accepted', [
+    ('서울 서초구 헌릉로8길 58 (서초더샵포레)', True),
+    ('서울 서초구 헌릉로8길 58-1 (서초더샵포레)', False),
+    ('서울 서초구 헌릉로8길 58 (101동)', False),
+])
+def test_member_receipt_accepts_short_road_address(master, accepted):
+    result = payload()
+    result['roster']['address'] = '헌릉로 8길58'
+    result['member_note']['address'] = master
+    if accepted:
+        assert normalize(result)['member_note']['address'] == master
+    else:
+        with pytest.raises(ValueError):
+            normalize(result)
+
+
+@pytest.mark.parametrize('address,accepted', [
+    ('울진군 금강송면 왕피길 83-15', True),
+    ('경상북도 울진군 금강송면 왕피길 83-15', True),
+    ('영덕군 금강송면 왕피길 83-15', False),
+    ('울진군 금강송면 왕피길 83-16', False),
+    ('울진군 북면 왕피길 83-15', False),
+])
+def test_member_result_accepts_only_known_prefix_equivalence(address, accepted):
+    result = payload()
+    result['roster'].update(name='정영자', address='금강송면 왕피길 83-15')
+    result['member_note'].update(name='정영자', address=address)
+    if accepted:
+        assert normalize(result)['member_note']['address'] == address
+    else:
+        with pytest.raises(ValueError):
+            normalize(result)
+
+
+@pytest.mark.parametrize('mode', [None, 'replace', 'append'])
+def test_old_note_policy_cannot_execute_from_web(monkeypatch, mode):
+    client, requests = setup(monkeypatch, note_mode=mode)
+    assert client.post(PATH, json=BODY, headers=authenticated_headers()).status_code == 409
+    assert not requests
+
+
+@pytest.mark.parametrize("lookup,update", [("failed","skipped"), ("found","failed"), ("found","unknown")])
+def test_verified_location_note_coexists_with_as_failure(lookup, update):
+    result = payload()
+    result["status"] = "failed"
+    if lookup == "failed":
+        result["as_lookup"] = {"status": "failed"}
+    result["as_update"] = {"status": update, "verified": False, "row": result["as_lookup"].get("row")}
+    assert normalize(result)["member_note"]["verified"]
+    result["status"] = "completed"
+    with pytest.raises(ValueError):
+        normalize(result)
+
+
+@pytest.mark.parametrize("change", [{}, {"member_id": 13}, {"reference": "다른로 1"}, {"stored": "다른로 1"}])
+def test_address_review_is_bound_to_roster_and_member(change):
+    result = payload()
+    reference = result["roster"]["address"]
+    stored = reference + ", 101동 301호 (가상아파트)"
+    result["member_note"].update(address=stored, address_review={
+        "reference": reference, "stored": stored, "member_id": 12, **change,
+    })
+    if change:
+        with pytest.raises(ValueError, match="Address review"):
+            normalize(result)
+    else:
+        assert normalize(result)["member_note"]["address_review"]["stored"] == stored

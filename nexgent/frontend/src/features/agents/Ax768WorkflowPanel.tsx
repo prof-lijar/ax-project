@@ -1,11 +1,13 @@
 import { AlertCircle, ExternalLink, ImagePlus, Inbox, LoaderCircle, Play, Upload, X } from "lucide-react";
-import { useEffect, useRef, useState, type ReactNode, type DragEvent } from "react";
+import { useEffect, useRef, useState, type ReactNode, type DragEvent, type ClipboardEvent } from "react";
 import { t, useLanguage } from "../../shared/i18n";
 import { runAx768Workflow, workflowStatusLabels, type WorkflowResult, type WorkflowStage } from "../../shared/api/ax768WorkflowClient";
+import { runDeviceLoss, type DeviceLossResult, runNewInstallation, type NewInstallationResult, runFaultConfirmation, type FaultResult, runCollection, runReplacement, runInformationUpdate, runInstallationConfirmation, type InstallationResult, type ReplacementResult, type CollectionResult, type InformationResult, type InformationReceipt } from "../../shared/api/ax768InformationClient";
 import { isSheetUrl } from "../../shared/api/ax768Client";
 import { ACTIVE_AX768_WORKFLOW, AX768_WORKFLOWS, type Ax768WorkflowId } from "../../shared/api/ax768Workflows";
 import { extractImageText } from "./ax768Ocr";
-import { makeImageDraft, workflowMessage, type ImageDraft } from "./ax768ImageInput";
+import { workflowMessage, type ImageDraft } from "./ax768ImageInput";
+import { extractWorkflowDraft, rawImageDraft } from "./ax768WorkflowExtraction";
 import styles from "./Ax768WorkflowPanel.module.css";
 
 const IMAGE_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
@@ -19,13 +21,24 @@ function fileSize(bytes: number) {
 function ImagePreview({ file, remove }: { file: File; remove: () => void }) {
   const [url, setUrl] = useState("");
   const [failed, setFailed] = useState(false);
+  const preview = useRef<HTMLDialogElement>(null);
   useEffect(() => {
     const next = URL.createObjectURL(file);
     setUrl(next); setFailed(false);
     return () => URL.revokeObjectURL(next);
   }, [file]);
   return <li className={styles.imageItem}>
-    <div className={styles.thumbnail}>{url && !failed ? <img src={url} alt={file.name} onError={() => setFailed(true)} /> : <ImagePlus size={20} aria-hidden />}</div>
+    <button type="button" className={styles.thumbnail} disabled={!url || failed}
+      aria-label={t("Preview {name}", { name: file.name })} aria-haspopup="dialog" onClick={() => preview.current?.showModal()}>
+      {url && !failed ? <img src={url} alt={file.name} onError={() => setFailed(true)} /> : <ImagePlus size={20} aria-hidden />}
+    </button>
+    <dialog ref={preview} className={styles.imageDialog} aria-label={file.name}>
+      <header className={styles.imageDialogHeader}>
+        <strong>{file.name}</strong>
+        <button type="button" className={styles.closePreview} aria-label={t("Close")} onClick={() => preview.current?.close()}><X size={20} aria-hidden /></button>
+      </header>
+      {url && !failed && <img className={styles.fullImage} src={url} alt={file.name} />}
+    </dialog>
     <div className={styles.fileInfo}><strong title={file.name}>{file.name}</strong><span>{failed ? t("Image preview unavailable") : fileSize(file.size)}</span></div>
     <button type="button" className={styles.remove} aria-label={t("Remove {name}", { name: file.name })} onClick={remove}><X size={16} aria-hidden /></button>
   </li>;
@@ -50,19 +63,61 @@ function LookupDetails({ stage }: { stage: WorkflowStage }) {
   </>;
 }
 
+const koreaDate = () => new Date().toLocaleDateString("sv-SE", {timeZone: "Asia/Seoul"});
+
+function sheetStages(result: DeviceLossResult | NewInstallationResult | FaultResult | InformationResult | CollectionResult | ReplacementResult): [string, string, InformationReceipt][] {
+  if (result.workflow_id === "new_installation" || result.workflow_id === "device_loss") {
+    const r = result.receipts;
+    if (result.workflow_id === "device_loss" && result.receipts.as_update) {
+      return [["roster", "1. 가입자명부", r.roster], ["inventory", "2. 디바이스 설치확인", r.inventory],
+        ["as_update", "3. AS 시트 반영", result.receipts.as_update], ["member", "4. 가입자명 및 일반사항", r.member]];
+    }
+    return [["roster", "1. 가입자명부", r.roster], ["inventory", "2. 디바이스 설치확인", r.inventory],
+      ["member", result.workflow_id === "device_loss" ? "3. 가입자명 및 일반사항" : "3. 가입자 및 보호자 연결", r.member]];
+  }
+  const r = result.receipts;
+  if ("fault" in r) return [["fault", "고장 기기 접수", r.fault]];
+  if ("member_note" in r) return [
+    ["roster", "1. 가입자 명부 반영", r.roster], ["inventory", "2. 디바이스 설치확인", r.inventory],
+    ["as_update", "3. AS 시트 반영", r.as_update], ["member_note", "4. 마스터페이지 정보 수정", r.member_note],
+  ];
+  if (result.workflow_id === "device_collection") return [
+    ["roster", "1. 가입자 명부 반영", r.roster], ["inventory", "2. 디바이스 설치확인", r.inventory],
+    ["member", "3. 마스터페이지 서비스 종료", r.member], ["as_update", "4. AS 시트 반영", r.as_update],
+  ];
+  if ("inventory" in r) return [
+    ["roster", "1. 가입자 명부 반영", r.roster], ["inventory", "2. 디바이스 설치확인", r.inventory],
+    ["as_update", "3. AS 시트 반영", r.as_update], ["member", result.workflow_id === "device_replacement" ? "4. 마스터페이지 기기교체" : "4. 마스터페이지 서비스 종료", r.member],
+  ];
+  return [];
+}
+
 export function Ax768WorkflowPanel() {
   useLanguage(s => s.language);
   const [message, setMessage] = useState("");
   const [workflowId, setWorkflowId] = useState<Ax768WorkflowId | "">("");
   const [selectionError, setSelectionError] = useState(false);
+  const informationUpdate = workflowId === "information_update";
+  const collection = workflowId === "device_collection";
+  const replacement = workflowId === "device_replacement";
+  const confirmation = workflowId === "installation_confirmation";
+  const fault = workflowId === "fault_confirmation";
+  const newInstallation = workflowId === "new_installation";
+  const loss = workflowId === "device_loss";
+  const deviceService = loss || collection || replacement || fault || newInstallation;
+  const [receivedDate, setReceivedDate] = useState(koreaDate);
+  const [manager, setManager] = useState("");
   const workflowChoice = useRef<HTMLSelectElement>(null);
   const messageInput = useRef<HTMLTextAreaElement>(null);
   const [running, setRunning] = useState(false);
   const [elapsed, setElapsed] = useState(0);
   const [result, setResult] = useState<WorkflowResult | null>(null);
+  const [informationResult, setInformationResult] = useState<DeviceLossResult | NewInstallationResult | FaultResult | InformationResult | CollectionResult | ReplacementResult | null>(null);
+  const [lookupResult, setLookupResult] = useState<InstallationResult | null>(null);
   const [runError, setRunError] = useState("");
   const [extracting, setExtracting] = useState(false);
   const [ocrProgress, setOcrProgress] = useState(0);
+  const [analysing, setAnalysing] = useState(false);
   const [ocrError, setOcrError] = useState("");
   const [draft, setDraft] = useState<ImageDraft | null>(null);
   const ocrGeneration = useRef(0);
@@ -77,22 +132,36 @@ export function Ax768WorkflowPanel() {
     const timer = window.setInterval(() => setElapsed(Math.floor((Date.now() - start) / 1000)), 1000);
     return () => window.clearInterval(timer);
   }, [running]);
-  function resetResult() { setResult(null); setRunError(""); }
+  function resetResult() { setResult(null); setInformationResult(null); setLookupResult(null); setRunError(""); }
   async function run(confirmedName?: string) {
     if (busy.current) return;
     if (!workflowId) { setSelectionError(true); workflowChoice.current?.focus(); return; }
-    if (workflowId !== ACTIVE_AX768_WORKFLOW) { setRunError("This workflow is coming soon."); return; }
+    if (workflowId !== ACTIVE_AX768_WORKFLOW && !informationUpdate && !deviceService && !confirmation) { setRunError("This workflow is coming soon."); return; }
     if (!message.trim()) { setRunError("Enter a message of 1–8,000 characters."); messageInput.current?.focus(); return; }
     if (extracting || (images.length > 0 && !draft)) return;
     if (draft?.conflicts && message === draft.message) { setRunError("Review the extracted name and address before running."); messageInput.current?.focus(); return; }
     let request: string;
-    try { request = workflowMessage(message); }
+    try { request = informationUpdate || deviceService || confirmation ? message : workflowMessage(message); }
     catch (error) { setRunError(error instanceof Error ? error.message : "Review the extracted name and address before running."); messageInput.current?.focus(); return; }
-    busy.current = true; setRunning(true); setRunError(""); setResult(null);
+    busy.current = true; setRunning(true); setRunError(""); setResult(null); setInformationResult(null); setLookupResult(null);
     const current = generation.current;
     try {
-      const next = await runAx768Workflow(workflowId, request, confirmedName);
-      if (current === generation.current) setResult(next);
+      if (confirmation) {
+        const next = await runInstallationConfirmation(request);
+        if (current === generation.current) setLookupResult(next);
+      } else if (deviceService || informationUpdate) {
+        let next: DeviceLossResult | NewInstallationResult | FaultResult | CollectionResult | ReplacementResult | InformationResult;
+        if (newInstallation) next = await runNewInstallation(request);
+        else if (loss) next = await runDeviceLoss(request, receivedDate);
+        else if (fault) next = await runFaultConfirmation(request, manager, receivedDate);
+        else if (replacement) next = await runReplacement(request, manager);
+        else if (collection) next = await runCollection(request);
+        else next = await runInformationUpdate(request);
+        if (current === generation.current) setInformationResult(next);
+      } else {
+        const next = await runAx768Workflow(workflowId, request, confirmedName);
+        if (current === generation.current) setResult(next);
+      }
     } catch (error) {
       if (current === generation.current) setRunError(error instanceof Error ? error.message : "The workflow result could not be retrieved. Check the AS row before running again.");
     } finally {
@@ -106,20 +175,35 @@ export function Ax768WorkflowPanel() {
   const files = useRef<File[]>([]);
   const dragDepth = useRef(0);
   function updateImages(next: File[]) { files.current = next; setImages(next); }
-  async function readImages(next: File[], original: string) {
+  async function readImages(next: File[], original: string, selected = workflowId, cachedPages?: ImageDraft["pages"]) {
     ocrController.current?.abort();
     const current = ++ocrGeneration.current;
     const controller = new AbortController(); ocrController.current = controller;
-    setDraft(null); setOcrError(""); setOcrProgress(0); setExtracting(next.length > 0);
-    if (!next.length) return;
+    const hasInput = next.length > 0 || (selected === "information_update" && !!original.trim());
+    setDraft(null); setOcrError(""); setOcrProgress(0); setAnalysing(false); setExtracting(hasInput);
+    setMessage(original);
+    if (!hasInput) return;
     try {
-      const pages = await extractImageText(next, controller.signal, value => { if (current === ocrGeneration.current) setOcrProgress(value); });
+      const pages = cachedPages ?? (next.length ? await extractImageText(next, controller.signal, value => { if (current === ocrGeneration.current) setOcrProgress(value); }) : []);
       if (current !== ocrGeneration.current) return;
-      const extracted = makeImageDraft(pages, original);
+      // Keep all recognized text available even if agent analysis fails.
+      const raw = rawImageDraft(pages, original);
+      setDraft(raw); setMessage(raw.message);
+      setAnalysing(selected === "information_update");
+      const extracted = await extractWorkflowDraft(selected, pages, original, controller.signal);
+      if (current !== ocrGeneration.current) return;
       setDraft(extracted); setMessage(extracted.message); resetResult();
     } catch (error) {
-      if (current === ocrGeneration.current) setOcrError(error instanceof Error && /^(Image text|Use an image|No readable text|Too much image text)/.test(error.message) ? error.message : "Image text extraction failed. Retry or enter the name and address manually.");
-    } finally { if (current === ocrGeneration.current) setExtracting(false); }
+      if (current === ocrGeneration.current) setOcrError(error instanceof Error && /^(Image text|Use an image|Use up to|No readable text|Too much image text|Information extraction|Restart Agent Server)/.test(error.message) ? error.message : "Information extraction failed. Review the original text and try again.");
+    } finally { if (current === ocrGeneration.current) { setExtracting(false); setAnalysing(false); } }
+  }
+  function selectWorkflow(next: Ax768WorkflowId | "") {
+    if (busy.current) return;
+    const original = originalInput();
+    const pages = draft?.pages;
+    setManager(""); setReceivedDate(koreaDate());
+    setWorkflowId(next); setSelectionError(false); resetResult();
+    void readImages(files.current, original, next, pages);
   }
   function originalInput() { return draft && message === draft.message ? draft.original : message; }
   function removeImage(file: File) {
@@ -148,74 +232,119 @@ export function Ax768WorkflowPanel() {
     if (next.length !== files.current.length) { updateImages(next); void readImages(next, originalInput()); }
     setErrors([...new Set(rejected)]);
   }
+  function pasteImages(event: ClipboardEvent<HTMLDivElement>) {
+    const items = Array.from(event.clipboardData.items)
+      .filter(item => item.kind === "file" && item.type.startsWith("image/"))
+      .flatMap(item => { const file = item.getAsFile(); return file ? [file] : []; });
+    const pasted = items.length ? items : Array.from(event.clipboardData.files).filter(file => file.type.startsWith("image/"));
+    if (!pasted.length) return; // Keep ordinary text paste native.
+    event.preventDefault();
+    addImages(pasted);
+  }
   function preventFileDrop(event: DragEvent) {
     event.preventDefault(); event.stopPropagation();
   }
   function clear() {
     if (busy.current) return;
-    ocrGeneration.current++; ocrController.current?.abort(); setExtracting(false); setDraft(null); setOcrError("");
-    resetResult(); setMessage(""); updateImages([]); setErrors([]); setDragging(false); dragDepth.current = 0;
+    ocrGeneration.current++; ocrController.current?.abort(); setExtracting(false); setAnalysing(false); setDraft(null); setOcrError("");
+    resetResult(); setManager(""); setReceivedDate(koreaDate()); setMessage(""); updateImages([]); setErrors([]); setDragging(false); dragDepth.current = 0;
     if (picker.current) picker.current.value = "";
   }
-  return <div className={styles.workspace}>
+  const structuringState = extracting ? analysing ? "structuring" : "extracting" : ocrError ? "failed" : draft?.noInformation ? "empty" : draft?.structured ? "complete" : "before";
+  const structuringLabel = { empty: "No case information found", before: "Before structuring", extracting: "Extracting text…", structuring: "Structuring…", complete: "Structuring complete · ready to edit", failed: "Structuring failed · original text kept" }[structuringState];
+  return <div className={styles.workspace} onPaste={pasteImages}>
     <section className={styles.inputPanel} aria-labelledby="ax-workflow-input-title">
       <header className={styles.panelHeader}><h2 id="ax-workflow-input-title">{t("New request")}</h2>
-        <button type="button" className={styles.clear} disabled={running || (!message && !images.length && !errors.length)} onClick={clear}>{t("Clear input")}</button>
+        <button type="button" className={styles.clear} disabled={running || (!message && !images.length && !errors.length && !draft && !manager)} onClick={clear}>{t("Clear input")}</button>
       </header>
       <div className={styles.workflowPicker}>
         <label htmlFor="ax-workflow-choice">{t("Select workflow")} <span className={styles.required}>{t("Required")}</span></label>
         <select id="ax-workflow-choice" ref={workflowChoice} value={workflowId} required disabled={running}
           aria-invalid={selectionError || undefined} aria-describedby={selectionError ? "ax-workflow-selection-error" : undefined}
-          onChange={event => { setWorkflowId(event.target.value as Ax768WorkflowId | ""); setSelectionError(false); resetResult(); }}>
+          onChange={event => selectWorkflow(event.target.value as Ax768WorkflowId | "")}>
           <option value="">{t("Select workflow")}</option>
           {AX768_WORKFLOWS.map(workflow => <option key={workflow.id} value={workflow.id} disabled={!workflow.available}>
             {workflow.name}{!workflow.available ? ` · ${t("Coming soon")}` : ""}
           </option>)}
         </select>
       </div>
+      {(replacement || fault || loss) && <div className={styles.workflowPicker}>
+        {!loss && <><label htmlFor="ax-collection-manager">카톡 보낸 현지관리자</label>
+        <input id="ax-collection-manager" value={manager} maxLength={10} disabled={running} required
+          onChange={event => { setManager(event.target.value); resetResult(); }} /></>}
+        {(fault || loss) && <><label htmlFor="ax-fault-received">카톡 받은 날짜</label>
+          <input id="ax-fault-received" type="date" required value={receivedDate} max={koreaDate()} disabled={running}
+            onChange={event => { setReceivedDate(event.target.value); resetResult(); }} /></>}
+      </div>}
+      {collection && <p className={styles.localNote}>실행하면 설치 기기를 해제하고 등록된 보호자를 삭제합니다.</p>}
+      {newInstallation && <p className={styles.localNote}>메시지에 ‘관리자: 성함’을 포함해 주세요. 등록이 완료되면 보호자 안내 문자와 수신번호를 확인할 수 있습니다.</p>}
       {selectionError && <p id="ax-workflow-selection-error" className={styles.selectionAlert} role="alert"><AlertCircle size={16} aria-hidden />{t("Please select a workflow.")}</p>}
-      <p className={styles.localNote}>{t("Images provide name and address. A name alone uses the bottom-most AS match. Signal → AS → General notes.")}</p>
-      <label htmlFor="ax-workflow-message" className={styles.inputLabel}>{t("Request")}</label>
+      <div className={styles.inputHeading}>
+        <label htmlFor="ax-workflow-message" className={styles.inputLabel}>{t(informationUpdate && draft?.structured ? "Structured information" : "Request")}</label>
+        {informationUpdate && <span id="ax-structuring-status" className={styles.structuringStatus} role="status" aria-live="polite" data-state={structuringState}>
+          {extracting && <LoaderCircle className={styles.spinner} size={14} aria-hidden />}{t(structuringLabel)}
+        </span>}
+      </div>
       <div className={`${styles.composer} ${dragging ? styles.dragging : ""}`} role="group" aria-label={t("Request with text and images")}
         onDragEnter={event => { if (event.dataTransfer.types.includes("Files")) { preventFileDrop(event); dragDepth.current++; setDragging(true); } }}
         onDragOver={event => { if (event.dataTransfer.types.includes("Files")) { preventFileDrop(event); event.dataTransfer.dropEffect = "copy"; } }}
         onDragLeave={event => { preventFileDrop(event); dragDepth.current = Math.max(0, dragDepth.current - 1); if (!dragDepth.current) setDragging(false); }}
         onDrop={event => { if (!event.dataTransfer.files.length) return; preventFileDrop(event); dragDepth.current = 0; setDragging(false); addImages(Array.from(event.dataTransfer.files)); }}>
-        <textarea ref={messageInput} id="ax-workflow-message" value={message} disabled={running || extracting} onChange={event => { setMessage(event.target.value); resetResult(); }} maxLength={8000} rows={4}
-          aria-label={t("Request")} placeholder={t("Enter a name, address or request…")} />
+        <textarea ref={messageInput} id="ax-workflow-message" value={message} disabled={running || extracting} onChange={event => { setMessage(event.target.value); resetResult(); }} maxLength={informationUpdate || !workflowId ? 64000 : 8000} rows={4}
+          aria-label={t("Request")} aria-busy={extracting} aria-describedby={informationUpdate ? "ax-structuring-status" : undefined} placeholder={newInstallation ? "동의서 사진을 붙여넣거나 SN, 가입자, 생년월일, 주소, 연락처와 보호자 정보를 입력해 주세요." : loss ? "기기분실/가입자명/도로명 주소" : fault ? "고장확인/SN/고장 영역/사유" : confirmation ? "설치확인/가입자명/도로명 주소" : replacement ? "기기교체/도로명 주소/가입자명/교체 S/N" : collection ? "기기회수/사유/가입자명/도로명 주소" : t("Enter a request or paste a screenshot (Ctrl+V)…")} />
         {images.length > 0 && <ul className={styles.images} aria-label={t("Attached images")}>{images.map(file => <ImagePreview key={fileKey(file)} file={file}
           remove={() => removeImage(file)} />)}</ul>}
         <input ref={picker} type="file" accept="image/png,image/jpeg,image/webp" multiple hidden aria-label={t("Upload images")}
           onChange={event => { addImages(Array.from(event.target.files ?? [])); event.target.value = ""; }} />
         <div className={styles.toolbar}>
           <button type="button" className={styles.attach} disabled={running} onClick={() => picker.current?.click()}><ImagePlus size={17} aria-hidden />{t("Add images")}{images.length > 0 && <span className={styles.imageCount}>{images.length}/5</span>}</button>
-          <span className={styles.characterCount}>{message.length.toLocaleString()} / 8,000</span>
-          <button type="button" className={styles.run} disabled={running || extracting || (images.length > 0 && !draft)} onClick={() => void run()} aria-describedby={images.length ? "ax-workflow-setup-note" : undefined}>{running ? <LoaderCircle className={styles.spinner} size={15} aria-hidden /> : <Play size={15} aria-hidden />}{t(running ? "Running…" : "Run workflow")}</button>
+          {informationUpdate && <button type="button" className={styles.attach} disabled={running || extracting || (!originalInput().trim() && !images.length)} onClick={() => void readImages(files.current, originalInput(), workflowId, draft?.pages)}>{t("Analyse & extract")}</button>}
+          <span className={styles.characterCount}>{message.length.toLocaleString()} / {informationUpdate || !workflowId ? "64,000" : "8,000"}</span>
+          <button type="button" className={styles.run} disabled={running || extracting || (images.length > 0 && !draft)} onClick={() => void run()} aria-describedby={informationUpdate ? "ax-structuring-status" : images.length ? "ax-workflow-setup-note" : undefined}>{running ? <LoaderCircle className={styles.spinner} size={15} aria-hidden /> : <Play size={15} aria-hidden />}{t(running ? "Running…" : "Run workflow")}</button>
         </div>
         {dragging && <div className={styles.dropOverlay}><Upload size={26} aria-hidden /><strong>{t("Drop images here")}</strong></div>}
       </div>
       {errors.length > 0 && <div role="alert"><ul className={styles.errors}>{errors.map(error => <li key={error}>{error}</li>)}</ul></div>}
-      {images.length > 0 && <div id="ax-workflow-setup-note" className={styles.ocrPanel}>
-        <p className={styles.localNote}>{t("Image text is extracted on this device. Review the name and address before running.")}</p>
-        {extracting && <p role="status"><LoaderCircle className={styles.spinner} size={14} aria-hidden /> {t("Extracting Korean text… {percent}%", { percent: ocrProgress })}</p>}
+      {(informationUpdate ? !!ocrError || (!!draft && draft.needsReview && !extracting) : images.length > 0) && <div id="ax-workflow-setup-note" className={styles.ocrPanel}>
+        {!informationUpdate && <p className={styles.localNote}>{t(workflowId ? "Image text is extracted on this device. Review the name and address before running." : "Select a workflow to analyse the recognized text.")}</p>}
+        {extracting && !informationUpdate && <p role="status"><LoaderCircle className={styles.spinner} size={14} aria-hidden /> {analysing ? t("Analysing available information…") : t("Extracting Korean text… {percent}%", { percent: ocrProgress })}</p>}
         {ocrError && <p className={styles.imageWarning} role="alert">{t(ocrError)}</p>}
-        {!extracting && <button type="button" className={styles.attach} disabled={running} onClick={() => void readImages(files.current, originalInput())}>{t("Extract again")}</button>}
-        {draft && <>
-          <p role="status">{t(draft.needsReview ? "Some text is unclear or conflicts. Correct the extracted fields before running." : "Text extracted. The structured input is ready to review.")}</p>
-          <details><summary>{t("Recognized text and original input")}</summary>
+        {!informationUpdate && !extracting && images.length > 0 && <button type="button" className={styles.attach} disabled={running} onClick={() => void readImages(files.current, originalInput())}>{t("Extract again")}</button>}
+        {draft && !extracting && <>
+          {!ocrError && (!informationUpdate || draft.needsReview) && <p role="status">{t(draft.needsReview ? "Some text is unclear or conflicts. Correct the extracted fields before running." : "Text extracted. The structured input is ready to review.")}</p>}
+          {!informationUpdate && <details><summary>{t("Recognized text and original input")}</summary>
             {draft.original && <section><strong>{t("Original input")}</strong><pre>{draft.original}</pre></section>}
             {draft.pages.map((page, index) => <section key={index}><strong>{page.filename}</strong><pre>{page.text}</pre></section>)}
-          </details>
+          </details>}
         </>}
       </div>}
     </section>
     <div className={styles.outputColumn} aria-busy={running}>
       <section className={styles.resultPanel} aria-labelledby="ax-workflow-result-title">
         <header className={styles.panelHeader}><h2 id="ax-workflow-result-title">{t("Result")}</h2>
-          <span className={styles.status} data-status={running ? "running" : runError ? "failed" : result?.status ?? "idle"} role="status">{running ? <LoaderCircle className={styles.spinner} size={14} aria-hidden /> : <span aria-hidden />}{t(running ? "Running…" : runError ? "Needs attention" : result ? workflowStatusLabels[result.status] : "Not started")}</span>
+          <span className={styles.status} data-status={running ? "running" : runError ? "failed" : lookupResult?.status ?? informationResult?.status ?? result?.status ?? "idle"} role="status">{running ? <LoaderCircle className={styles.spinner} size={14} aria-hidden /> : <span aria-hidden />}{t(running ? "Running…" : runError ? "Needs attention" : lookupResult ? ({completed: "Match found", not_found: "No match", needs_confirmation: "Needs attention", blocked: "Needs attention", failed: "Run failed"})[lookupResult.status] : informationResult ? ({completed: "Completed", blocked: "Needs attention", failed: "Run failed"})[informationResult.status] : result ? workflowStatusLabels[result.status] : "Not started")}</span>
         </header>
         {runError && <p className={styles.imageWarning} role="alert">{t(runError)}</p>}
-        {result ? <>
+        {lookupResult ? <>
+          <p className={styles.response}>{lookupResult.response}</p>
+          {lookupResult.roster && <LookupDetails stage={lookupResult.roster} />}
+        </> : informationResult ? <>
+          <p className={styles.response}>{informationResult.response}</p>
+          <span className={styles.localNote}>{informationResult.region ? `${informationResult.region} · ` : ""}{t("Finished in {seconds}s", { seconds: (informationResult.duration_ms / 1000).toFixed(1) })}</span>
+          {informationResult.workflow_id === "new_installation" && informationResult.sms.should_send && <details>
+            <summary>보호자 안내 문자 · 수신자 {informationResult.sms.recipients.length}명</summary>
+            <p>수신번호: {informationResult.sms.recipients.join(", ")}</p>
+            <strong>{informationResult.sms.title}</strong>
+            <pre>{informationResult.sms.text}</pre>
+          </details>}
+          {sheetStages(informationResult).map(([key, title, stage]) => {
+            return <StageDetails key={key} title={title} status={({updated:'Saved and verified', skipped:'Skipped', blocked:'Needs attention', unknown:'Update not confirmed'})[stage.status]} attention={['blocked','unknown'].includes(stage.status)}>
+              <p>{stage.reason}</p>
+              {!!stage.rows.length && <p>{(key === 'member_note' || key === 'member') ? '가입자 ID' : '행'}: {stage.rows.join(', ')}</p>}
+              {stage.changes.map((change,index) => <p key={index}>{change}</p>)}
+            </StageDetails>;
+          })}
+        </> : result ? <>
           <p className={styles.response}>{result.response}</p>
           <span className={styles.localNote}>{t("Finished in {seconds}s", { seconds: (result.duration_ms / 1000).toFixed(1) })}</span>
           <p className={styles.parsed}>{[result.parsed.lookup_name, result.parsed.address].filter(Boolean).join(" · ")}</p>
@@ -250,7 +379,7 @@ export function Ax768WorkflowPanel() {
           </StageDetails>
 
           {result.attempts.length > 0 && <details className={styles.help}><summary>{t("Search details")}</summary><ol className={styles.attempts}>{result.attempts.map((a, i) => <li key={`${a.sheet_alias}-${i}`}>{a.city} · {a.sheet_alias}<span>{t(a.status === "found" ? "Match found" : a.status === "not_found" ? "No exact match" : "Run failed")}</span></li>)}</ol></details>}
-        </> : !runError && <div className={styles.empty}>{running ? <LoaderCircle className={styles.spinner} size={26} aria-hidden /> : <Inbox size={26} strokeWidth={1.4} aria-hidden />}<h3>{t(running ? "Checking signal, AS and general notes" : "No results yet")}</h3><p>{running ? t("Elapsed {seconds}s", { seconds: elapsed }) : t("Choose a workflow and add your request.")}</p></div>}
+        </> : !runError && <div className={styles.empty}>{running ? <LoaderCircle className={styles.spinner} size={26} aria-hidden /> : <Inbox size={26} strokeWidth={1.4} aria-hidden />}<h3>{t(running ? newInstallation ? "가입자 신규설치 처리 중" : loss ? "기기분실 접수 중" : fault ? "고장 기기 접수 중" : confirmation ? "가입자 명부 조회 중" : replacement ? "기기교체 및 설치 확인 중" : collection ? "기기회수 및 서비스 종료 처리 중" : informationUpdate ? "명부·AS·마스터페이지 반영 중" : "Checking signal, AS and general notes" : "No results yet")}</h3><p>{running ? t("Elapsed {seconds}s", { seconds: elapsed }) : t("Choose a workflow and add your request.")}</p></div>}
       </section>
     </div>
   </div>;

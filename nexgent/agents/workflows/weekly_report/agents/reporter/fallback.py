@@ -7,7 +7,7 @@ from ax_contracts import WeeklyNarrative
 from workflows.weekly_report.domain.models import FactPackage
 
 from .policy import (
-    normalize_summary_subscriber_name,
+    summary_opening,
     validate_narrative,
     validate_summary_text,
 )
@@ -19,10 +19,11 @@ def build_fallback(facts: FactPackage) -> WeeklyNarrative:
             return _build_free_summary_fallback(facts)
         except ValueError:
             # A prose-policy conflict must not discard validated report metrics.
-            # This fixed summary makes no claim about the ward or missing data.
+            # Keep a verified sleep observation even if another section conflicts.
+            sleep = facts.weekly_report_data.sleep_pattern
             return WeeklyNarrative(
                 headline="지난 한 주 생활 정보는 아래 항목에서 확인하실 수 있어요.",
-                analysis_text="",
+                analysis_text=sleep.description if sleep else "",
                 observations=[],
                 suggestions=[],
             )
@@ -44,12 +45,13 @@ def build_fallback(facts: FactPackage) -> WeeklyNarrative:
 def _build_free_summary_fallback(facts: FactPackage) -> WeeklyNarrative:
     data = facts.weekly_report_data
     assert data is not None
-    normalized_name = normalize_summary_subscriber_name(data.subscriber)
-    name = normalized_name if normalized_name.endswith("님") else f"{normalized_name}님"
+    prefix = summary_opening(data.subscriber)
     if data.device_status.status == "자료 없음":
         opening = _clean_free_summary_sentence(
-            f"지난 한 주 {name}은 생활 정보가 들어오지 않은 날이 있었어요."
+            f"{prefix} 생활 정보가 들어오지 않은 날이 있었어요."
         )
+        if data.sleep_pattern:
+            opening += " " + data.sleep_pattern.description
         summary = validate_summary_text(
             f"{opening} 기기 전원이 잘 연결되어 있는지 확인해 주세요.",
             facts,
@@ -57,7 +59,7 @@ def _build_free_summary_fallback(facts: FactPackage) -> WeeklyNarrative:
         parts = re.split(r"(?<=[.!?])\s+", summary)
         return WeeklyNarrative(
             headline=parts[0],
-            analysis_text=parts[1],
+            analysis_text=" ".join(parts[1:]),
             observations=[],
             suggestions=[],
         )
@@ -68,12 +70,12 @@ def _build_free_summary_fallback(facts: FactPackage) -> WeeklyNarrative:
             "활동이",
             activity_pattern,
         )
-        sentences = [f"지난 한 주 {name}은 {opening_activity_pattern}"]
+        sentences = [f"{prefix} {opening_activity_pattern}"]
     else:
         overall = _observation_only(data.overall.description).removeprefix(
             "지난 한 주 "
         )
-        sentences = [f"지난 한 주 {name}은 {overall}"]
+        sentences = [f"{prefix} {overall}"]
 
     environment = _observation_only(data.indoor_environment.description)
     device = _observation_only(data.device_status.description)
@@ -86,6 +88,9 @@ def _build_free_summary_fallback(facts: FactPackage) -> WeeklyNarrative:
         sentences.append(_connect_observations(*supporting))
     elif supporting:
         sentences.append(supporting[0])
+
+    if data.sleep_pattern:
+        sentences.append(data.sleep_pattern.description)
 
     action = _fallback_action(facts)
     if action and _clean_free_summary_sentence(action) not in {
@@ -193,6 +198,8 @@ def _fallback_action(facts: FactPackage) -> str | None:
         action = next((part for part in parts[1:] if "주세요" in part), None)
         if action:
             return action
+    if data.sleep_pattern and data.sleep_pattern.status in {"CAUTION", "RISK"}:
+        return "평소와 달라진 점이 있는지 안부를 확인해 주세요."
     overall_parts = re.split(r"(?<=[.!?])\s+", data.overall.description.strip())
     if len(overall_parts) > 1:
         return overall_parts[1]

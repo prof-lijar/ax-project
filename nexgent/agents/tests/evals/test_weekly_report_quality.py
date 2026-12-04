@@ -123,7 +123,7 @@ async def test_false_device_missing_data_copy_prevents_release(
 
 @pytest.mark.parametrize("night_awake_count", [None, 0.0])
 @pytest.mark.asyncio
-async def test_structure_evaluation_accepts_omitted_empty_sleep_section(
+async def test_structure_evaluation_accepts_missing_sleep_section_values(
     monkeypatch: pytest.MonkeyPatch,
     night_awake_count: float | None,
 ) -> None:
@@ -179,7 +179,7 @@ async def test_structure_evaluation_accepts_omitted_empty_sleep_section(
         item for item in evaluations if item.criterion == "korean_markdown_structure"
     )
     assert structure.status == "passed"
-    assert "수면 패턴" not in report.markdown
+    assert "## 수면 패턴" in report.markdown
     assert "## 생활 활동" in report.markdown
     assert "### 활동감지" in report.markdown
     assert "### 리모컨 이용" in report.markdown

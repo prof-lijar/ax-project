@@ -33,6 +33,7 @@ from .risk_score_policy import (
     risk_score_description,
     risk_score_status_label,
 )
+from .sleep_policy import assess_sleep
 
 _RISK_REPEAT_DAYS = 4
 _CAUTION_MIN_DAYS = 2
@@ -109,7 +110,11 @@ def _weekly_summary_data(
     reception = assess_device_reception(metrics.current)
     score = assess_risk_score(metrics.current.risk_score_avg)
     risk_detected = metrics.current.risk_detected_count
+    sleep = assess_sleep(metrics.current.sleep, metrics.previous.sleep)
     return WeeklySummaryData(
+        sleep_pattern=WeeklySummarySection(
+            status=sleep.status, summary=sleep.tag, description=sleep.description.replace("크게 달라진", "달라진"),
+        ) if sleep else None,
         subscriber=metrics.display_name,
         overall=WeeklySummarySection(
             status=risk_score_status_label(score),

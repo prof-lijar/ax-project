@@ -54,7 +54,8 @@ python3 backend/setup_env.py --env-file prod.env
 
 Production normally uses a different browser origin (local default port 5174).
 Both Compose backends join the existing `nexgent-rag_default` database network;
-the PostgreSQL container must already be running. Use
+the PostgreSQL container must be running. Start it and the development stack
+in order with `sudo ./dev-up.sh`. Use
 `nexgent-rag-postgres-1:5432` as the database endpoint inside Docker. See
 [Backend PostgreSQL Docker Network](docs/08-implementation/backend-postgresql-docker-network.md)
 for configuration and verification.

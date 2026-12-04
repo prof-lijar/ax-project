@@ -23,6 +23,8 @@ def korea_today():
 
 def cell_update(sheet_id, row, column_index, value, *, date_cell=False):
     cell = {"userEnteredValue": {"numberValue" if date_cell else "stringValue": value}}
+    if value == "":
+        cell = {}  # A masked, absent userEnteredValue clears the cell.
     fields = "userEnteredValue"
     if date_cell:
         cell["userEnteredFormat"] = {

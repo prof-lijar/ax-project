@@ -1,0 +1,15 @@
+.venv/
+__pycache__/
+.pytest_cache/
+.ruff_cache/
+*.pyc
+*.egg-info/
+build/
+dist/
+release/
+.env
+*.db*
+captures/
+logs/
+config.local.json
+mock-data/

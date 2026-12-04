@@ -1,4 +1,4 @@
-"""Explicit member Test case: identify one member, replace general notes, verify readback."""
+"""Identify one member and verify a replacement or workflow-only appended note."""
 
 import asyncio
 import re
@@ -6,11 +6,16 @@ import unicodedata
 from datetime import date
 
 import httpx
+from ax_integrations.address_correction import correct_roster_address
+from ax_integrations.address_review import AddressReviewError
 from ax_integrations.ansimk_members import (
     AnsimkMembersClient,
     MembersError,
     MembersRejected,
 )
+from ax_integrations.subscriber_identity import SubscriberIdentityError
+
+from workflows.ax768.member_identity import matching_members
 
 
 def compact(value):
@@ -88,8 +93,15 @@ def notes_of(row):
     return value
 
 
-async def run_member_note(message):
+async def run_member_note(message, *, placement="replace", region=None):
     parsed = parse_member_note(message)
+    if placement not in {"replace", "append", "prepend"}:
+        raise ValueError("지원하지 않는 메모 기록 방식입니다.")
+    preserve_history = placement != "replace"
+    if preserve_history and not parsed["address"]:
+        raise ValueError(
+            "기존 일반 사항에 추가하려면 대상자의 이름과 주소가 모두 필요합니다."
+        )
     receipt = {
         "status": "failed",
         "member_id": None,
@@ -115,23 +127,65 @@ async def run_member_note(message):
         ):
             client = AnsimkMembersClient.from_env(http)
             await client.login()
-            rows = [identity(row) for row in await client.search(parsed["name"])]
-            eligible = [
-                row
-                for row in rows
-                if compact(parsed["name"]) in compact(row["name"])
-                and (
-                    not parsed["address"]
-                    or compact(row["address"]) == compact(parsed["address"])
+            searched = await client.search(parsed["name"])
+            rows = [identity(row) for row in searched]
+            reviews = {}
+            if parsed["address"]:
+                matched = await matching_members(
+                    [
+                        row
+                        for row in searched
+                        if not parsed["member_id"] or row["id"] == parsed["member_id"]
+                    ],
+                    parsed["name"],
+                    parsed["address"],
+                    region,
                 )
-                and (not parsed["member_id"] or row["member_id"] == parsed["member_id"])
-            ]
+                eligible = [identity(row) for row in matched]
+                reviews = {
+                    row["id"]: row["identity_review"]
+                    for row in matched
+                    if row.get("identity_review")
+                }
+            else:
+                eligible = [
+                    row
+                    for row in rows
+                    if compact(parsed["name"]) in compact(row["name"])
+                    and (
+                        not parsed["member_id"]
+                        or row["member_id"] == parsed["member_id"]
+                    )
+                ]
             exact = [
                 row
                 for row in eligible
                 if compact(row["name"]) == compact(parsed["name"])
             ]
-            candidates = exact or eligible
+            candidates = eligible if parsed["address"] else (exact or eligible)
+            if not candidates and parsed["address"]:
+                named = [
+                    row
+                    for row in rows
+                    if compact(row["name"]) == compact(parsed["name"])
+                    and (
+                        not parsed["member_id"]
+                        or row["member_id"] == parsed["member_id"]
+                    )
+                ]
+                correction = await correct_roster_address(
+                    parsed["address"],
+                    [row["address"] for row in named],
+                    name=parsed["name"],
+                    region=region,
+                )
+                if correction:
+                    candidates = [
+                        row
+                        for row in named
+                        if row["address"] == correction["corrected"]
+                    ]
+                    receipt["address_correction"] = correction
             if len(candidates) != 1:
                 receipt.update(
                     status="needs_confirmation" if candidates else "not_found",
@@ -145,19 +199,54 @@ async def run_member_note(message):
                 )
             selected = candidates[0]
             receipt.update(selected)
+            if selected["member_id"] in reviews:
+                receipt["identity_review"] = reviews[selected["member_id"]]
+            if parsed["address"]:
+                receipt["address_review"] = {
+                    "reference": parsed["address"],
+                    "stored": selected["address"],
+                    "member_id": selected["member_id"],
+                }
             before = await client.detail(selected["member_id"])
             if identity(before) != selected:
                 raise MembersError(
                     "가입자 이름 또는 주소가 변경되어 저장하지 않았습니다."
                 )
             old = notes_of(before)
-            if parsed["note"] == old:
+            already_present = (
+                any(line.strip() == parsed["note"] for line in old.splitlines())
+                if preserve_history
+                else parsed["note"] == old
+            )
+            if already_present:
                 receipt.update(status="already_present", verified=True)
                 return output(
                     "completed",
-                    "일반 사항이 입력 내용과 같아 변경하지 않았습니다.",
+                    "동일한 기록이 일반 사항에 이미 있어 추가하지 않았습니다."
+                    if preserve_history
+                    else "일반 사항이 입력 내용과 같아 변경하지 않았습니다.",
                 )
-            desired = parsed["note"]
+            if preserve_history:
+                separator = (
+                    ""
+                    if not old or old.endswith(("\n", "\r"))
+                    else "\r\n"
+                    if "\r\n" in old
+                    else "\n"
+                )
+                desired = (
+                    parsed["note"]
+                    + (("\r\n" if "\r\n" in old else "\n") if old else "")
+                    + old
+                    if placement == "prepend"
+                    else old + separator + parsed["note"]
+                )
+                if len(desired) > 2000:
+                    raise MembersError(
+                        "기존 일반 사항을 보존하고 추가하면 2,000자를 초과하여 저장하지 않았습니다."
+                    )
+            else:
+                desired = parsed["note"]
             fresh = await client.detail(selected["member_id"])
             if identity(fresh) != selected or notes_of(fresh) != old:
                 raise MembersError(
@@ -175,13 +264,22 @@ async def run_member_note(message):
             receipt.update(status="saved", verified=True)
             return output(
                 "completed",
-                f"{selected['name']}님의 일반 사항을 입력 내용으로 교체하고 저장을 확인했습니다.\n{parsed['note']}",
+                f"{selected['name']}님의 일반 사항 {'첫' if placement == 'prepend' else '마지막'} 줄에 기록을 추가하고 저장을 확인했습니다.\n{parsed['note']}"
+                if preserve_history
+                else f"{selected['name']}님의 일반 사항을 입력 내용으로 교체하고 저장을 확인했습니다.\n{parsed['note']}",
             )
-    except (MembersError, TimeoutError) as exc:
+    except (
+        MembersError,
+        AddressReviewError,
+        SubscriberIdentityError,
+        TimeoutError,
+    ) as exc:
         receipt["status"] = "unknown" if dispatched else "failed"
         reason = (
             str(exc)
-            if isinstance(exc, MembersError)
+            if isinstance(
+                exc, (MembersError, AddressReviewError, SubscriberIdentityError)
+            )
             else "가입자 관리 처리 시간이 초과되었습니다."
         )
         return output(

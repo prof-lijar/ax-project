@@ -157,6 +157,8 @@ def _has_grounded_kpi_row(report: WardWeeklyReport) -> bool:
 def _has_required_headings(report: WardWeeklyReport) -> bool:
     if not all(heading in report.markdown for heading in REQUIRED_HEADINGS):
         return False
+    if report.template_data.sleep_pattern and "## 수면 패턴" not in report.markdown:
+        return False
     detail_headings = (
         "## 생활 활동",
         "### 활동감지",

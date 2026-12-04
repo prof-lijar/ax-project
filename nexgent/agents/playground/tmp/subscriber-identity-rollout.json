@@ -1,0 +1,16 @@
+{
+  "date": "2026-11-27",
+  "status": "implemented_locally_deployment_pending",
+  "request": "Use the LLM to judge subscriber-name variants; do not hardcode accepted matches or status suffixes.",
+  "implementation": "Shared bounded structured reviewer over real address-checked candidates; existing identity and operational verification retained.",
+  "validation": {
+    "ax768_suite": "957 passed before eight additional cross-workflow cases",
+    "final_identity_suite": "30 passed, including eight additional cross-workflow cases",
+    "backend_kakao_and_desktop_contract": "143 passed",
+    "live_read_only": "LLM accepted subscriber 23938, 이은경_기기분실, for 이은경"
+  },
+  "remaining_live_blocker": "Guardian linked to another subscriber or relationship changed; no business writes performed.",
+  "activation": "Rebuild/restart Agent Server and refresh backend. No Kakao desktop code change.",
+  "evidence": "playground/tmp/collection-audit-20261127/result.json",
+  "documentation": "docs/ax768-subscriber-identity-review.md"
+}

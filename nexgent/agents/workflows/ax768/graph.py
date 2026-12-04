@@ -23,8 +23,8 @@ from pydantic import ValidationError
 
 from workflows.ax768.address_search import result_message as address_result_message
 from workflows.ax768.cases import case_action
+from workflows.ax768.city_search import ULJIN_ROSTER, search_user_sheets
 from workflows.ax768.city_search import result_message as city_result_message
-from workflows.ax768.city_search import search_user_sheets
 from workflows.ax768.signal_check import requested_name, result_message
 
 SKILL = Path(__file__).with_name("skills").joinpath("google_sheets.md").read_text()
@@ -69,10 +69,10 @@ def sheets_client(http):
 def address_sheets_client(http):
     provider, key = auth_settings()
     return GoogleSheetsClient(
-        os.environ["AX768_CASE_2_2_SPREADSHEET"],
+        ULJIN_ROSTER.spreadsheet_id,
         provider(os.environ[key]),
         client=http,
-        search_sheet_id=int(os.environ["AX768_CASE_2_2_SHEET_ID"]),
+        search_sheet_id=ULJIN_ROSTER.sheet_id,
         address_columns=os.getenv("AX768_CASE_2_2_ADDRESS_COLUMNS") or None,
     )
 
@@ -121,11 +121,7 @@ async def initialize(state: AX768State):
         _, credential_key = auth_settings()
     except ValueError as exc:
         return {**fresh, "status": "blocked", "response": str(exc)}
-    target_keys = (
-        ("AX768_CASE_2_2_SPREADSHEET", "AX768_CASE_2_2_SHEET_ID")
-        if state.get("case_id") == "2.2"
-        else ("AX768_SPREADSHEET",)
-    )
+    target_keys = ("AX768_SPREADSHEET",)
     if state.get("case_id") in {"2.3", "4.3", "6.3"}:
         target_keys = tuple(
             "AX768_CASE_2_3_" + key
@@ -137,15 +133,14 @@ async def initialize(state: AX768State):
                 "START_ROW",
             )
         )
-    if state.get("case_id") in {"4.2", "6.2", "imei"}:
+    if state.get("case_id") in {"2.2", "4.2", "6.2", "imei"}:
         target_keys = ()  # Fixed approved roster targets are owned by city_search.
     if any(not os.getenv(key) for key in (*target_keys, credential_key)):
         return {
             **fresh,
             "status": "blocked",
             "response": (
-                f"AX768 is ready for configuration. Set {' and '.join(target_keys)} "
-                f"and {credential_key} to the credentials path. "
+                f"AX768 is ready for configuration. Set {' and '.join((*target_keys, credential_key))}. "
                 "For OAuth, run python -m apps.ax768.oauth_login first."
             ),
         }

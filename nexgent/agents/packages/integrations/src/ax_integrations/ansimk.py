@@ -102,7 +102,7 @@ class AnsimkClient:
 
     async def _login(self):
         try:
-            if self.code_file.stat().st_size > 1000:
+            if (await asyncio.to_thread(self.code_file.stat)).st_size > 1000:
                 raise ValueError("invalid code file")
             code = (await asyncio.to_thread(self.code_file.read_text)).strip()
             if not code or "\n" in code:
@@ -131,7 +131,7 @@ class AnsimkClient:
                 "설치보고관리 세션을 안전하게 저장하지 못했습니다."
             ) from None
 
-    async def ping(self, imei):
+    async def ping(self, imei, *, require_serial=True):
         if not isinstance(imei, str) or not re.fullmatch(r"[0-9]{15}", imei):
             raise AnsimkError("IMEI는 15자리 숫자여야 합니다.")
         try:
@@ -159,24 +159,29 @@ class AnsimkClient:
                     )
                 if len(response.content) > 64000:
                     raise AnsimkError("신호 확인 응답이 허용 크기를 초과했습니다.")
-                return normalize_ping(response.json(), imei)
+                return normalize_ping(
+                    response.json(), imei, require_serial=require_serial
+                )
         except (httpx.HTTPError, TimeoutError, ValueError):
             raise AnsimkError(
                 "신호 확인 응답을 받지 못했습니다. 연결 상태는 확인되지 않았습니다."
             ) from None
 
 
-def normalize_ping(data, imei):
+def normalize_ping(data, imei, *, require_serial=True):
     if (
         not isinstance(data, dict)
         or data.get("imei") != imei
         or type(data.get("connected")) is not bool
-        or not isinstance(data.get("sn"), str)
-        or not re.fullmatch(r"[0-9]{1,32}", data["sn"])
     ):
         raise AnsimkError(
             "신호 확인 응답의 IMEI, S/N 또는 연결 상태를 검증하지 못했습니다."
         )
+    serial = data.get("sn")
+    if not isinstance(serial, str) or not re.fullmatch(r"[0-9]{1,32}", serial):
+        if require_serial:
+            raise AnsimkError("신호 확인 응답의 S/N을 검증하지 못했습니다.")
+        serial = None
     if data["connected"] and data.get("fresh") is not True:
         raise AnsimkError("최신 기기 응답 여부를 확인하지 못했습니다.")
     signal = data.get("signal") if isinstance(data.get("signal"), dict) else {}
@@ -184,7 +189,7 @@ def normalize_ping(data, imei):
     rssi = signal.get("rssi")
     return {
         "imei": imei,
-        "sn": data["sn"],
+        "sn": serial,
         "connected": data["connected"],
         "fresh": data.get("fresh") is True,
         "elapsed_ms": elapsed

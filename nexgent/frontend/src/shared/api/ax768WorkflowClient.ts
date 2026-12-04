@@ -33,7 +33,7 @@ export const workflowStatusLabels: Record<WorkflowStatus, string> = {
   completed: "Signal confirmed · General notes saved", disconnected: "Device disconnected", not_found: "No match", needs_confirmation: "Choose a matching name", blocked: "Needs attention", failed: "Run failed"
 };
 const nullableString = (v: unknown) => v === null || typeof v === "string";
-function isStage(value: unknown): value is WorkflowStage {
+export function isStage(value: unknown): value is WorkflowStage {
   if (!value || typeof value !== "object") return false;
   const v = value as WorkflowStage;
   return ["found", "not_found", "skipped", "failed", "needs_confirmation", "candidate"].includes(v.status) &&
@@ -68,6 +68,51 @@ function isSignal(value: unknown, roster: WorkflowStage): value is WorkflowSigna
   }
   return v.sn === null && v.connected === null && v.fresh === null;
 }
+function roadParts(value: string) {
+  const text = value.normalize("NFKC").trim().replace(/\s+/gu, " ").replace(/로 +(?=[0-9]+(?:번)?길)/gu, "로");
+  const match = /^(?:([가-힣0-9·. ]+) )?([가-힣a-zA-Z0-9·.]+(?:로|길))\s*([0-9]+(?:\s*-\s*[0-9]+)?)(?:\s*\(([^()]+)\))?(?: ([^()]+))?$/u.exec(text);
+  if (!match) return null;
+  const area = match[1] ?? "";
+  const areaToken = /^(?:서울|부산|대구|인천|광주|대전|울산|세종|경기|강원|충북|충남|전북|전남|경북|경남|제주|[가-힣0-9·.]+[시도군구읍면동리가])$/u;
+  if (area && !area.split(" ").every(token => areaToken.test(token))) return null;
+  let label = (match[4] ?? "").replace(/\s+/gu, "");
+  let detail = (match[5] ?? "").replace(/\s+/gu, "");
+  if (/[0-9A-Za-z]+(?:동|호|층)|지하|[0-9]+-[0-9]+/u.test(label)) {
+    detail = label + detail;
+    label = "";
+  }
+  return { area, street: match[2], number: match[3].replace(/\s+/gu, ""), detail, label };
+}
+
+function sameRoadAddress(left: string, right: string, prefixes: string[][]): boolean {
+  const localArea = (area: string) => {
+    const tokens = area.split(" ");
+    for (const choices of prefixes) {
+      if (choices.includes(tokens[0])) tokens.shift();
+    }
+    return tokens.join(" ");
+  };
+  const a = roadParts(left);
+  const b = roadParts(right);
+  return !!a && !!b && a.street === b.street && a.number === b.number && a.detail === b.detail &&
+    (!a.area || !b.area || localArea(a.area) === localArea(b.area)) && (!a.label || !b.label || a.label === b.label);
+}
+
+function memberAddressMatches(roster: WorkflowStage, address: string | null): boolean {
+  const prefixes: Record<string, string[][]> = {
+    "uljin-users": [["경상북도", "경북"], ["울진군"]],
+    "yeongdeok-users": [["경상북도", "경북"], ["영덕군"]],
+    "gwangmyeon-users": [["경기도", "경기"], ["광명시"]]
+  };
+  const allowed = prefixes[roster.sheet_alias ?? ""];
+  if (!allowed || !roster.address?.trim() || !address?.trim()) return false;
+  const canonical = (value: string) => {
+    let text = value.normalize("NFKC").trim();
+    for (const choices of allowed) text = text.replace(new RegExp("^(?:" + choices.join("|") + ")\\s+"), "");
+    return text.replace(/\s+/g, "");
+  };
+  return (!!canonical(roster.address) && canonical(roster.address) === canonical(address)) || sameRoadAddress(roster.address, address, allowed);
+}
 function isWorkflowMember(value: unknown, v: WorkflowResult): boolean {
   if (value === null) return v.status !== "completed";
   if (!value || typeof value !== "object") return false;
@@ -75,13 +120,18 @@ function isWorkflowMember(value: unknown, v: WorkflowResult): boolean {
   const outcomes = {saved: "note_saved", already_present: "note_present", not_found: "not_found", needs_confirmation: "blocked", blocked: "blocked", failed: "failed", unknown: "unknown"};
   const status = ["saved", "already_present", "not_found"].includes(m.status) ? "completed" : ["blocked", "needs_confirmation"].includes(m.status) ? "blocked" : "failed";
   const compact = (s: string | null) => (s ?? "").normalize("NFKC").replace(/\s+/g, "");
+  const asFailed = (v.as_lookup.status === "failed" && v.as_update.status === "skipped" && v.as_update.row === null)
+    || (v.as_lookup.status === "found" && ["failed", "unknown"].includes(v.as_update.status) && v.as_update.row === v.as_lookup.row);
+  const locationAfterFailure = asFailed && m.note?.endsWith(" [현지관리자 방문] 기기위치조정") === true;
   return isMemberNote(m, status, outcomes[m.status]) && v.signal.status === "connected" &&
-    (v.as_lookup.status === "found" && v.as_update.status === "updated" || v.as_lookup.status === "not_found" && v.as_update.status === "skipped") &&
+    (v.as_lookup.status === "found" && v.as_update.status === "updated" || v.as_lookup.status === "not_found" && v.as_update.status === "skipped" || locationAfterFailure) &&
     /^\d{4}-\d{2}-\d{2} \[현지관리자 방문\] (기기위치조정|전원연결)$/.test(m.note ?? "") &&
     (v.as_update.status !== "updated" || m.note?.slice(0, 10) === v.as_update.date) &&
     !!compact(v.roster.name) && compact(m.name).includes(compact(v.roster.name)) &&
-    !!compact(v.roster.address) && compact(m.address) === compact(v.roster.address) &&
-    (m.verified === (v.status === "completed"));
+    (m.address_review === undefined ? memberAddressMatches(v.roster, m.address) :
+      !!m.address_review && Number.isSafeInteger(m.member_id) && m.address_review.member_id === m.member_id &&
+      !!v.roster.address && m.address_review.reference === v.roster.address && !!m.address && m.address_review.stored === m.address) &&
+    (m.verified ? v.status === (asFailed ? "failed" : "completed") : v.status !== "completed");
 }
 function isResult(value: unknown): value is WorkflowResult {
   if (!value || typeof value !== "object") return false;
@@ -104,7 +154,7 @@ export async function runAx768Workflow(workflowId: Ax768WorkflowId | "", message
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 435_000);
   try {
-    const response = await authenticatedFetch("/api/ax768/workflow/runs", {
+    const response = await authenticatedFetch("/api/ax768/runs", {
       method: "POST", headers: { "Content-Type": "application/json", Accept: "application/json" },
       body: JSON.stringify({workflow_id: workflowId, message: message.trim(), confirmed_name: confirmedName ?? null}), signal: controller.signal
     });

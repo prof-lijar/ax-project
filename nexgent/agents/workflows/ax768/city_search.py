@@ -17,29 +17,33 @@ class UserSheet:
     start_row: int
 
 
+ULJIN_ROSTER_ID = "1_jIWvIxH__3WinUn82FIxqIHElAM3EO6OLVAeLpp8WA"
+
+ULJIN_ROSTER = UserSheet(
+    "uljin-users",
+    "울진군",
+    ULJIN_ROSTER_ID,
+    177570717,
+    "C",
+    "H",
+    6,
+)
+
 USER_SHEETS = (
-    UserSheet(
-        "uljin-users",
-        "울진군",
-        "1Md868AWFklkeLfvgkbc8AAHmxiPmxf5EkFxp-dZJ7uU",
-        177570717,
-        "C",
-        "H",
-        6,
-    ),
+    ULJIN_ROSTER,
     UserSheet(
         "gwangmyeon-users",
         "광명시",
-        "1YJpn3nPyrRdBTgHrejVq8NSzo4-EMiYz-wBJI-Hyuhs",
-        1895743441,
+        "1jHgf86aiSqytxSfdQVkQNnIPqFGJhCEGBiJkcNgC6z4",
+        376256673,
         "D",
         "G",
-        5,
+        4,
     ),
     UserSheet(
         "yeongdeok-users",
         "영덕군",
-        "1v70ievxZha1xeq0N6jse_7MSmF6RuPEuyXRrFV6ZA1E",
+        "1D9Ya4A86UEDyvKC4PozAAI_HyTGfF78otqkAu-Ja9qk",
         2024273886,
         "C",
         "H",
@@ -50,6 +54,7 @@ USER_SHEETS = (
 
 async def search_user_sheets(http, token_provider, action):
     attempts = []
+    reviewed = None
     base = {
         "name": action.name,
         "query": action.address,
@@ -69,6 +74,7 @@ async def search_user_sheets(http, token_provider, action):
                 name_column=target.name_column,
                 address_column=target.address_column,
                 start_row=target.start_row,
+                region=target.city.removesuffix("시").removesuffix("군"),
             )
         except (SheetsError, ValueError) as exc:
             attempts.append(
@@ -88,7 +94,13 @@ async def search_user_sheets(http, token_provider, action):
             }
         )
         if result["status"] == "found":
-            return {
+            if reviewed is not None:
+                return {
+                    **base,
+                    "status": "failed",
+                    "error": "여러 지역 명부에 일치하는 주소가 있습니다. 상세 주소를 확인해 주세요.",
+                }
+            hit = {
                 **base,
                 **result,
                 "city": target.city,
@@ -96,6 +108,11 @@ async def search_user_sheets(http, token_provider, action):
                 "spreadsheet_id": target.spreadsheet_id,
                 "sheet_url": f"https://docs.google.com/spreadsheets/d/{target.spreadsheet_id}/edit#gid={target.sheet_id}&range=A{result['selected_row']}",
             }
+            if not result.get("address_correction"):
+                return hit
+            reviewed = hit
+    if reviewed is not None:
+        return reviewed
     return {**base, "status": "not_found"}
 
 

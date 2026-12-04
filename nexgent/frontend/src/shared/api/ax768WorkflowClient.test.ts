@@ -14,7 +14,7 @@ describe("Unified AX768 workflow API", () => {
   it("submits text and a selected name without requesting a region", async () => {
     const fetch = vi.fn().mockResolvedValue(new Response(JSON.stringify(fixture))); vi.stubGlobal("fetch", fetch);
     expect(await runAx768Workflow("device_adjustment_power", " input ", "김영호")).toEqual(fixture);
-    expect(fetch.mock.calls[0][0].toString()).toContain("/api/ax768/workflow/runs");
+    expect(fetch.mock.calls[0][0].toString()).toContain("/api/ax768/runs");
     expect(JSON.parse(fetch.mock.calls[0][1].body)).toEqual({workflow_id: "device_adjustment_power", message: "input", confirmed_name: "김영호"});
   });
   it.each([409, 422, 502, 504])("shows failure %i without retry", async status => {
@@ -86,4 +86,46 @@ describe("Unified AX768 workflow API", () => {
     const fetch = vi.fn(); vi.stubGlobal("fetch", fetch);
     await expect(runAx768Workflow("device_adjustment_power", " ")).rejects.toThrow(); expect(fetch).not.toHaveBeenCalled();
   });
+});
+
+it.each([
+  ["서울 서초구 헌릉로8길 58 (서초더샵포레)", true],
+  ["서울 서초구 헌릉로8길 58-1 (서초더샵포레)", false],
+  ["서울 서초구 헌릉로8길 58 (101동)", false],
+])("checks a short roster address against %s", async (address, accepted) => {
+  const body = {...fixture, roster: {...stage, address: "헌릉로 8길58"}, member_note: {...memberNote, address}};
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(body))));
+  if (accepted) expect((await runAx768Workflow("device_adjustment_power", "text")).member_note?.address).toBe(address);
+  else await expect(runAx768Workflow("device_adjustment_power", "text")).rejects.toThrow();
+});
+
+it.each([
+  ["울진군 금강송면 왕피길 83-15", true],
+  ["경상북도 울진군 금강송면 왕피길 83-15", true],
+  ["영덕군 금강송면 왕피길 83-15", false],
+  ["울진군 금강송면 왕피길 83-16", false],
+  ["울진군 북면 왕피길 83-15", false],
+])("validates the reported member address %s", async (address, accepted) => {
+  const body = {...fixture, roster: {...stage, name: "정영자", address: "금강송면 왕피길 83-15"}, member_note: {...memberNote, name: "정영자", address}};
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(body))));
+  if (accepted) expect((await runAx768Workflow("device_adjustment_power", "text")).member_note?.address).toBe(address);
+  else await expect(runAx768Workflow("device_adjustment_power", "text")).rejects.toThrow();
+});
+
+
+it.each(["failed", "unknown"])("keeps the saved location note when the AS write is %s", async status => {
+  const body = {...fixture, status: "failed", as_update: {...fixture.as_update, status, verified: false}};
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(body))));
+  const result = await runAx768Workflow("device_adjustment_power", "text");
+  expect(result.member_note?.verified).toBe(true);
+  expect(result.as_update.status).toBe(status);
+});
+
+it.each([true, false])("checks a reviewed address against the member receipt (%s)", async valid => {
+  const address = stage.address + ", 101동 301호 (가상아파트)";
+  const review = {reference: stage.address, stored: address, member_id: valid ? memberNote.member_id : -1};
+  const body = {...fixture, member_note: {...memberNote, address, address_review: review}};
+  vi.stubGlobal("fetch", vi.fn().mockResolvedValue(new Response(JSON.stringify(body))));
+  if (valid) expect((await runAx768Workflow("device_adjustment_power", "text")).member_note?.address).toBe(address);
+  else await expect(runAx768Workflow("device_adjustment_power", "text")).rejects.toThrow();
 });

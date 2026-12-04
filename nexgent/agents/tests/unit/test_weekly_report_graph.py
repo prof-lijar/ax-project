@@ -84,7 +84,7 @@ async def test_graph_returns_ordered_grounded_warm_reports(
         for report in result["reports"]
     )
     assert all("## 위험 관리" in report["markdown"] for report in result["reports"])
-    assert all("수면" not in report["markdown"] for report in result["reports"])
+    assert all("## 수면 패턴" in report["markdown"] for report in result["reports"])
     assert all("출동" not in report["markdown"] for report in result["reports"])
     assert all(report["narrative"]["analysis_text"] for report in result["reports"])
     assert all(
@@ -182,7 +182,7 @@ async def test_zero_only_sleep_data_still_reaches_terminal_fallback(
     assert result["status"] == "completed"
     assert len(result["reports"]) == 1
     assert result["reports"][0]["generation_mode"] == "template_fallback"
-    assert "수면 패턴" not in result["reports"][0]["markdown"]
+    assert "## 수면 패턴" in result["reports"][0]["markdown"]
 
 
 @pytest.mark.asyncio

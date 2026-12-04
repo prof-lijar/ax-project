@@ -20,6 +20,7 @@ from .queries import (
     EXPLICIT_WARDS_SQL,
     PREVIOUS_ACTIVITY_COUNTS_SQL,
     RISK_AGGREGATES_SQL,
+    SLEEP_NIGHTS_SQL,
 )
 
 
@@ -92,7 +93,7 @@ class WeeklyReportSourceService:
             )
 
         ward_ids = sorted(ward_names)
-        daily_rows, risk_rows, dispatch_rows, previous_report_rows = await asyncio.gather(
+        daily_rows, risk_rows, dispatch_rows, previous_report_rows, sleep_rows = await asyncio.gather(
             self.database.fetch(DAILY_ROWS_SQL, ward_ids, previous_start, week_end),
             self.database.fetch(
                 RISK_AGGREGATES_SQL,
@@ -111,11 +112,13 @@ class WeeklyReportSourceService:
                 previous_start,
                 request.week_start - timedelta(days=1),
             ),
+            self.database.fetch(SLEEP_NIGHTS_SQL, ward_ids, previous_start, week_end),
         )
         items = calculate_metrics(
             ward_names=ward_names,
             week_start=request.week_start,
             daily_rows=daily_rows,
+            sleep_rows=sleep_rows,
             risk_rows=risk_rows,
             dispatch_rows=dispatch_rows,
             previous_activity_totals={

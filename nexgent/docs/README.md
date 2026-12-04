@@ -1,5 +1,29 @@
 # AX Project Documentation
 
+- [Weekly Report Sleep Backfill](08-implementation/weekly-report-sleep-backfill.md) covers archived report repair, migration, and verification.
+
+- [AX768 information new-address verification](08-implementation/ax768-information-new-address-verification.md): live map and structured LLM road-typo review before roster and Master writes.
+
+- [AX768 desktop response contract](../agents/docs/ax768-desktop-response-contract.md): shared response formatting, structured failures, production desktop parser checks and backend activation.
+
+- [Kakao worksheet commands, 2026-11-25](../agents/docs/ax768-unified-kakaotalk-api.md#kakao-worksheet-commands-2026-11-25) covers the six additional workflows, sender and date requirements, verified replies and guardian messaging.
+
+- [AX768 device loss](../agents/docs/ax768-device-loss.md) covers regional records, Kakao reply No. 7 and verified recovery.
+
+- [AX768 agent-interpreted structured requests](../agents/docs/ax768-structured-capture-requests.md): semantic action decisions, full registered names, grounded API fields, tests and activation.
+
+- [VoyagerI incoming action keyword filter](08-implementation/voyageri-incoming-action-keywords.md): incoming-only 위치조정/전원연결 dispatch, explicit actions, server reply templates, saved queue filtering, explicit device workflow routing, tests and rollout.
+
+- [AX768 unified KakaoTalk API](../agents/docs/ax768-unified-kakaotalk-api.md): action dispatch, server-owned replies, auto-run capture integration, validation and activation.
+
+- [Device workflow first-line notes and address matching](../agents/docs/device-workflow-first-line-notes-and-address-matching.md): 일반 사항 newest-first history, known region-prefix equivalence, receipt validation, tests and activation.
+
+- [Device workflow appended general notes](../agents/docs/device-workflow-append-general-notes.md): Name/address matching, preserved history, duplicate prevention, desktop compatibility gate, tests and activation.
+
+- [AX768 clipboard screenshot input](08-implementation/ax768-clipboard-screenshot-input.md): Ctrl+V image attachment through the existing preview, validation and extraction flow.
+
+- [AX768 information update workspace](08-implementation/ax768-information-update-workspace.md): workflow-specific extraction, bounded automatic three-roster lookup, structured/dotted birthdays and phone/guardian edits, matching AS completion, region-aware master-page matching, preserved history and image popup preview.
+
 - [AX768 workspace simplification](08-implementation/ax768-workspace-simplification.md): Workflow-first navigation, compact request/result panels, expandable receipts and responsive browser validation.
 
 - [AX768 case workspace](08-implementation/ax768-case-workspace.md): Test/Workflow/Sheets tabs, required workflow selection and coming-soon choices, IMEI signal checks, unified roster-to-AS lookup, unique name correction, automatic source city, verified S/X/Y completion, loading/results, spreadsheet links and runtime setup.
@@ -15,6 +39,12 @@ AX Project is a Linux desktop application built with Tauri. Its first stage is a
 This documentation set defines the product architecture before implementation begins.
 
 ## Document Map
+
+- [Development database startup](08-implementation/development-database-startup.md): ordered RAG PostgreSQL and Nexgent development startup, validation, and runtime checks.
+
+- [AX768 LLM address typo correction](../agents/docs/ax768-llm-address-typo-correction.md): model-reviewed roster corrections, downstream identity checks and Agent Server activation.
+
+- [Kakao Current API Response Delivery](08-implementation/kakao-current-api-response-delivery.md) covers fresh responses, resumed jobs, SMS additions, saved-image behavior and validation.
 
 - [Weekly Report Activity Description Deduplication](08-implementation/weekly-report-activity-description-deduplication.md): shared activity-card guidance shown once across JSON and Markdown, with regression validation.
 

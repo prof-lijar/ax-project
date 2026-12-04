@@ -1,4 +1,4 @@
-"""Replace member general notes after verified signal and optional AS completion."""
+"""Prepend member general notes after verified signal and optional AS completion."""
 
 import re
 from datetime import date
@@ -49,7 +49,20 @@ def member_gate(state):
         state.get("as_update", {}),
         state.get("as_lookup", {}),
     )
-    return signal_verified(state) and (
+    if not signal_verified(state):
+        return False
+    if (
+        lookup.get("status") == "failed"
+        and update.get("status") == "skipped"
+        or lookup.get("status") == "found"
+        and update.get("status") in {"failed", "unknown"}
+        and update.get("row") == lookup.get("row")
+    ):
+        return (
+            not update.get("verified")
+            and requested_action(state["message"]) == "기기위치조정"
+        )
+    return (
         lookup.get("status") == "found"
         and update.get("status") == "updated"
         and update.get("verified") is True
@@ -87,11 +100,17 @@ async def member_note_node(state):
             )
         note = f"{day} [현지관리자 방문] {action}"
         result = await run_member_note(
-            f"이름: {name}\n주소: {address}\n일반 사항: {note}"
+            f"이름: {name}\n주소: {address}\n일반 사항: {note}",
+            placement="prepend",
+            region={
+                "uljin-users": "울진",
+                "yeongdeok-users": "영덕",
+                "gwangmyeon-users": "광명",
+            }.get(roster.get("sheet_alias")),
         )
     except ValueError as exc:
         return {
-            "status": "blocked",
+            "status": "failed" if state.get("status") == "failed" else "blocked",
             "member_note": None,
             "response": prefix + "\n" + str(exc),
         }
@@ -100,12 +119,12 @@ async def member_note_node(state):
         receipt["status"] in {"saved", "already_present"}
         and receipt["verified"] is True
     )
+    if state.get("status") == "failed" or receipt["status"] in {"failed", "unknown"}:
+        status = "failed"
+    else:
+        status = "completed" if verified else "blocked"
     return {
         "member_note": receipt,
-        "status": "completed"
-        if verified
-        else "failed"
-        if receipt["status"] in {"failed", "unknown"}
-        else "blocked",
+        "status": status,
         "response": prefix + "\n마스터페이지 일반 사항: " + result["response"],
     }

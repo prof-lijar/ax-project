@@ -3,7 +3,23 @@
 import re
 import unicodedata
 
-ROAD = re.compile(r"[가-힣0-9·.]+(?:로|길)\s*\d+(?:\s*-\s*\d+)?")
+from ax_integrations.road_address import road_parts
+
+REGISTERED_NAME = r"[가-힣]{2,10}(?:_[가-힣]{2,10})?"
+MANAGER_ALIASES = {"삼": "정춘삼", "영덕꽃집": "이지헌"}
+
+
+def manager_name(sender):
+    sender = sender.strip()
+    name = MANAGER_ALIASES.get(sender, sender)
+    if not re.fullmatch(r"[가-힣]{2,10}", name):
+        raise ValueError("카톡을 보낸 현지관리자의 성함을 입력해 주세요.")
+    return name
+
+
+ROAD = re.compile(
+    r"[가-힣A-Za-z0-9·.]+(?:로\s+\d+(?:번)?길|로|길)\s*\d+(?:\s*-\s*\d+)?"
+)
 
 
 def compact_name(value):
@@ -21,6 +37,18 @@ def parse_request(message):
     addresses = list(ROAD.finditer(text))
     if len(addresses) > 1:
         raise ValueError("한 번에 한 사람의 이름과 주소를 입력해 주세요.")
+    # The unified dispatcher places the complete reviewed address before the name.
+    command = re.fullmatch(
+        rf"(.+) ({REGISTERED_NAME})님 (?:기기위치조정|전원연결) 신호확인요\.", text
+    )
+    if command and (
+        road_parts(command[1]) or ("," in command[1] and ROAD.search(command[1]))
+    ):
+        return {
+            "name": command[2],
+            "address": re.sub(r"(?<=[로길])\s*(?=\d)", " ", command[1]),
+            "mode": "name_address",
+        }
     road = addresses[0] if addresses else None
     address = re.sub(r"\s*-\s*", "-", road.group()) if road else None
     if address:
@@ -48,7 +76,8 @@ def parse_request(message):
             )
         name = match.group(1)
     name = compact_name(name.strip(" ,&"))
-    if not re.fullmatch(r"[가-힣]{2,10}", name):
+    # Keep registered prefixes such as 넥스터_ intact for exact name/address lookup.
+    if not re.fullmatch(REGISTERED_NAME, name):
         raise ValueError("이름을 확인할 수 없습니다. 주소 뒤에 이름을 입력해 주세요.")
     if not address and "사진" in text:
         raise ValueError("사진에 있는 주소를 텍스트로 함께 입력해 주세요.")
@@ -57,3 +86,11 @@ def parse_request(message):
         "address": address,
         "mode": "name_address" if address else "name_only",
     }
+
+
+def kakao_request(state):
+    if "source" not in state and "kakao_version" not in state:
+        return False
+    if state.get("source") != "kakao" or state.get("kakao_version") != "1":
+        raise ValueError("카카오 요청 버전을 확인해 주세요.")
+    return True

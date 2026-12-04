@@ -19,6 +19,7 @@ export interface MemberNoteReceipt {
   status: "saved" | "already_present" | "not_found" | "needs_confirmation" | "blocked" | "failed" | "unknown";
   member_id: number | null; name: string | null; address: string | null; note: string | null;
   verified: boolean; candidates: MemberCandidate[];
+  address_review?: {reference: string; stored: string; member_id: number};
 }
 export function memberCandidateMessage(message: string, candidate: MemberCandidate) {
   const note = message.split(/\r?\n/).filter(line => /^\s*일반\s*사항\s*[:：]/.test(line));

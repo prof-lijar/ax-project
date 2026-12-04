@@ -60,6 +60,7 @@ class WeeklySummaryData(BaseModel):
 
     subscriber: str = Field(min_length=1, max_length=256)
     overall: WeeklySummarySection
+    sleep_pattern: WeeklySummarySection | None = None
     living_activity: WeeklySummarySection
     living_pattern: WeeklySummarySection
     indoor_environment: WeeklySummarySection

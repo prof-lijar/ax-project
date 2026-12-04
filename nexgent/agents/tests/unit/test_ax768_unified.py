@@ -177,7 +177,8 @@ def mock_workflow(
             "reason": "done",
         }
 
-    async def member(message):
+    async def member(message, *, placement="replace", region=None):
+        assert placement == "prepend"
         from workflows.ax768.member_note import parse_member_note
 
         parsed = parse_member_note(message)
@@ -478,6 +479,33 @@ async def test_update_runs_only_on_matched_as_and_keeps_evidence(
 
 
 @pytest.mark.asyncio
+@pytest.mark.parametrize("outcome", ["not_found", "lookup_failed", "failed", "unknown"])
+async def test_location_note_survives_as_problem(monkeypatch, outcome):
+    lookup = {"lookup_failed": "failed", "not_found": "not_found"}.get(outcome, "found")
+    mock_workflow(monkeypatch, ["found"], as_status=lookup)
+    writes = []
+
+    async def update(client, match):
+        writes.append(match["row"])
+        return {
+            "status": outcome,
+            "row": match["row"],
+            "verified": False,
+            "reason": "AS 확인 필요",
+        }
+
+    monkeypatch.setattr(workflow, "complete_as_row", update)
+    result = await workflow.graph.ainvoke(
+        {"message": "영덕군 남정면 사암1길 31-12 김복열님 기기위치조정 신호확인요."}
+    )
+    assert result["member_note"]["verified"] is True
+    assert result["member_note"]["note"].endswith(" [현지관리자 방문] 기기위치조정")
+    assert result["status"] == ("completed" if outcome == "not_found" else "failed")
+    assert writes == ([80] if lookup == "found" else [])
+    assert result["as_update"]["status"] == (outcome if writes else "skipped")
+
+
+@pytest.mark.asyncio
 @pytest.mark.parametrize("as_status", ["not_found", "failed"])
 async def test_missing_or_failed_as_never_updates(monkeypatch, as_status):
     mock_workflow(monkeypatch, ["found"], as_status=as_status)
@@ -620,3 +648,97 @@ async def test_no_as_match_still_replaces_member_notes_for_explicit_action(monke
     assert result["as_update"]["status"] == "skipped"
     assert result["member_note"]["verified"] is True
     assert result["member_note"]["note"].endswith("[현지관리자 방문] 전원연결")
+
+
+def test_dispatcher_canonical_message_with_latin_road_name():
+    assert parse_request("광명시 OO동 OO로 56 이영희님 기기위치조정 신호확인요.") == {
+        "name": "이영희",
+        "address": "OO로 56",
+        "mode": "name_address",
+    }
+
+
+@pytest.mark.parametrize(
+    "message",
+    [
+        "헌릉로8길58 넥스터_이은경님 기기위치조정 신호확인요.",
+        "헌릉로8길58 넥스터_이은경님 전원연결 신호확인요.",
+        "헌릉로8길58,넥스터_이은경,기기위치조정 수신확인요~",
+    ],
+)
+def test_registered_underscore_name_is_preserved(message):
+    assert parse_request(message) == {
+        "name": "넥스터_이은경",
+        "address": "헌릉로 8길 58",
+        "mode": "name_address",
+    }
+
+
+@pytest.mark.parametrize(
+    "name", ["_이은경", "넥스터_", "넥스터__이은경", "넥스터_이은경;취소"]
+)
+def test_malformed_underscore_names_remain_invalid(name):
+    with pytest.raises(ValueError):
+        parse_request(f"헌릉로8길58 {name}님 기기위치조정 신호확인요.")
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("conflict", [False, True, "read_error"])
+async def test_llm_address_correction_checks_all_regions_before_dependents(
+    monkeypatch, conflict
+):
+    calls = mock_workflow(
+        monkeypatch, ["found", "not_found", "not_found"], as_status="not_found"
+    )
+    original_lookup = workflow.lookup_person
+
+    async def lookup(client, **kwargs):
+        result = await original_lookup(client, **kwargs)
+        if client.key == workflow.USER_SHEETS[0].spreadsheet_id:
+            assert kwargs["allow_address_correction"] is True
+            return {
+                **result,
+                "address": "헌릉로8길58",
+                "address_reviewed": True,
+                "address_correction": {
+                    "original": "현릉로 8길 58",
+                    "corrected": "헌릉로8길58",
+                    "reason": "모음 오타",
+                },
+            }
+        if client.key == workflow.USER_SHEETS[1].spreadsheet_id and conflict:
+            if conflict == "read_error":
+                raise SheetsError("read failed")
+            return {
+                **result,
+                "status": "found",
+                "name": "이은경",
+                "address": "현릉로8길58",
+                "row": 12,
+            }
+        if client.key == "AS":
+            assert kwargs["address"] == "헌릉로8길58"
+            assert "allow_address_correction" not in kwargs
+        return result
+
+    monkeypatch.setattr(workflow, "lookup_person", lookup)
+    # The API dispatcher converts the slash command to this graph input.
+    message = "현릉로8길58 이은경님 전원연결"
+    state = await workflow.graph.ainvoke({"message": message})
+    assert state["message"] == message
+    if conflict:
+        assert state["status"] == ("failed" if conflict == "read_error" else "blocked")
+        assert state["signal"]["status"] == "skipped"
+        assert state["member_note"] is None
+        assert all(key != "AS" for key, _ in calls)
+    else:
+        assert state["status"] == "completed"
+        assert state["parsed"]["address"] == "헌릉로8길58"
+        assert [key for key, _ in calls] == [
+            target.spreadsheet_id for target in workflow.USER_SHEETS
+        ] + ["AS"]
+        assert any(
+            "현릉로 8길 58 → 헌릉로8길58" in n and "모음 오타" in n
+            for n in state["notices"]
+        )
+        assert state["member_note"]["address"] == "헌릉로8길58"

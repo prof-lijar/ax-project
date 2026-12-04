@@ -1,0 +1,65 @@
+{
+  "mode": "read-only preflight; no business writes",
+  "parsed": {
+    "name": "이은경",
+    "address": "헌릉로8길58",
+    "reason": "철회 요청"
+  },
+  "roster": {
+    "region": "울진",
+    "row": 4015,
+    "name": "이은경",
+    "address": "헌릉로 8길58",
+    "imei": "869016079694846",
+    "selected_serial": "2208",
+    "book": "1_jIWvIxH__3WinUn82FIxqIHElAM3EO6OLVAeLpp8WA",
+    "gid": 177570717,
+    "device_fields": {
+      "Z4015": "2208",
+      "AA4015": "869016079694846",
+      "AH4015": "분실접수",
+      "AJ4015": "",
+      "AK4015": ""
+    }
+  },
+  "inventory": {
+    "row": 2208,
+    "serial": "00002208",
+    "identity": {
+      "C2208": "00002208",
+      "D2208": "869016079694846",
+      "H2208": "이은경"
+    }
+  },
+  "master_search": [
+    {
+      "id": 23938,
+      "name": "이은경_기기분실",
+      "address": "서울 서초구 헌릉로8길 58 (서초더샵포레)"
+    }
+  ],
+  "identity_reviews": [
+    {
+      "member_id": 23938,
+      "reference_name": "이은경",
+      "stored_name": "이은경_기기분실",
+      "reference_address": "헌릉로 8길58",
+      "stored_address": "서울 서초구 헌릉로8길 58 (서초더샵포레)",
+      "reason": "이름 동일하며 '_기기분실'은 업무 상태 메모로 판단됨"
+    }
+  ],
+  "master_candidates": [
+    {
+      "id": 23938,
+      "name": "이은경_기기분실",
+      "address": "서울 서초구 헌릉로8길 58 (서초더샵포레)",
+      "devices": [
+        {
+          "id": 3527979,
+          "sn": "2208"
+        }
+      ]
+    }
+  ],
+  "master_preflight": "보호자가 다른 가입자와 연결되어 있거나 연결 상태가 변경되었습니다."
+}

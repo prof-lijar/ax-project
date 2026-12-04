@@ -99,8 +99,9 @@ def test_blocked_without_receipt():
 def test_malformed_result_is_uncertain(monkeypatch, result):
     client, requests = setup(monkeypatch, result=result)
     response = client.post("/api/ax768/runs", headers=authenticated_headers(), json={"case_id": "4.2", "message": "text"})
-    assert response.status_code == 502
-    assert response.json()["detail"]["code"] == "ax768_outcome_unknown"
+    assert response.json()["status"] == "failed"
+    assert response.status_code == 200 and not response.json()["ok"]
+    assert response.json()["issues"][0]["code"] == "FAILED"
     assert len(requests) == 1
 
 
@@ -108,7 +109,7 @@ def test_malformed_result_is_uncertain(monkeypatch, result):
 def test_no_automatic_retry_after_transport_failure(monkeypatch, error):
     client, requests = setup(monkeypatch, error=error)
     response = client.post("/api/ax768/runs", headers=authenticated_headers(), json={"case_id": "2.2", "message": "후포로 158"})
-    assert response.status_code == 502 and len(requests) == 1
+    assert response.json()["status"] == "failed" and len(requests) == 1
 
 
 def test_case_allowlist_matches_workflow_registry():
@@ -121,7 +122,7 @@ def test_case_allowlist_matches_workflow_registry():
 def test_older_server_is_rejected_before_any_run(monkeypatch):
     client, requests = setup(monkeypatch, search_only=False)
     response = client.post("/api/ax768/runs", headers=authenticated_headers(), json={"case_id": "2.2", "message": "후포로 158"})
-    assert response.status_code == 409
+    assert response.json()["status"] == "blocked"
     assert requests == []
 
 
@@ -148,7 +149,7 @@ def test_imei_case_has_capability_guard_and_safe_result(monkeypatch,connected):
 
 def test_old_runtime_does_not_receive_imei_case(monkeypatch):
     client,requests=setup(monkeypatch,imei_supported=False)
-    assert client.post('/api/ax768/runs',json={'case_id':'imei','message':'김순옥님 신호확인요.'},headers=authenticated_headers()).status_code==409
+    assert client.post('/api/ax768/runs',json={'case_id':'imei','message':'김순옥님 신호확인요.'},headers=authenticated_headers()).json()["status"]=="blocked"
     assert not requests
 
 

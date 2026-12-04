@@ -12,6 +12,7 @@ from pydantic import BaseModel, ConfigDict, Field
 
 from app.ax768 import positive_int, text
 from app.ax768_member_note import normalize_member_note
+from app.ax768_road_address import same_road_address
 from app.chat.config import get_chat_settings
 from app.identity.router import require_admin
 
@@ -104,6 +105,41 @@ def signal_receipt(value, roster):
             "reason": text(value.get("reason"), 1000)}
 
 
+def member_address_matches(roster_address, member_address, sheet_alias):
+    """Validate the reported member address against the resolved roster address."""
+    region = {"uljin-users": "울진", "yeongdeok-users": "영덕", "gwangmyeon-users": "광명"}.get(sheet_alias)
+    prefixes = {
+        "울진": (("경상북도", "경북"), ("울진군",)),
+        "영덕": (("경상북도", "경북"), ("영덕군",)),
+        "광명": (("경기도", "경기"), ("광명시",)),
+    }
+    if region not in prefixes or not all(
+        isinstance(v, str) and v.strip() for v in (roster_address, member_address)
+    ):
+        return False
+
+    def canonical(value):
+        value = unicodedata.normalize("NFKC", value).strip()
+        for choices in prefixes[region]:
+            value = re.sub(
+                r"^(?:" + "|".join(map(re.escape, choices)) + r")\s+",
+                "",
+                value,
+                count=1,
+            )
+        return re.sub(r"\s+", "", value)
+
+    return (bool(canonical(roster_address)) and canonical(roster_address) == canonical(member_address)
+            or same_road_address(roster_address, member_address, prefixes[region]))
+
+
+def location_as_failure(lookup, update):
+    if lookup["status"] == "failed":
+        return update["status"] == "skipped" and update["row"] is None
+    return (lookup["status"] == "found" and update["status"] in {"failed", "unknown"}
+            and update["row"] == lookup["row"])
+
+
 def member_receipt(value, roster, lookup, update, signal):
     if value is None:
         return None
@@ -113,7 +149,9 @@ def member_receipt(value, roster, lookup, update, signal):
     status = "completed" if operation in {"saved", "already_present", "not_found"} else "blocked" if operation in {"blocked", "needs_confirmation"} else "failed"
     member = normalize_member_note({"status": status, "response": "", "observations": [{"tool": "member_general_note", "result": value}]})["member_note"]
     eligible_as = (lookup["status"] == "found" and update["status"] == "updated") or (lookup["status"] == "not_found" and update["status"] == "skipped")
-    if signal["status"] != "connected" or not eligible_as:
+    location_after_failure = (location_as_failure(lookup, update)
+                              and (member["note"] or "").endswith(" [현지관리자 방문] 기기위치조정"))
+    if signal["status"] != "connected" or not (eligible_as or location_after_failure):
         raise ValueError("Member operation before signal/AS verification")
     if not isinstance(member["note"], str) or not re.fullmatch(r"\d{4}-\d{2}-\d{2} \[현지관리자 방문\] (기기위치조정|전원연결)", member["note"]):
         raise ValueError("Invalid workflow visit note")
@@ -121,7 +159,17 @@ def member_receipt(value, roster, lookup, update, signal):
     if update["status"] == "updated" and member["note"][:10] != update["date"]:
         raise ValueError("Member date differs from AS completion")
     compact = lambda v: re.sub(r"\s+", "", unicodedata.normalize("NFKC", v or ""))
-    if not compact(roster["name"]) or compact(roster["name"]) not in compact(member["name"]) or not compact(roster["address"]) or compact(roster["address"]) != compact(member["address"]):
+    reviewed = value.get("address_review")
+    if reviewed is not None:
+        if (not isinstance(reviewed, dict) or type(reviewed.get("member_id")) is not int
+                or reviewed["member_id"] != member["member_id"]
+                or not member["address"] or reviewed.get("stored") != member["address"]
+                or not roster["address"] or reviewed.get("reference") != roster["address"]):
+            raise ValueError("Address review differs from selected member or roster")
+        member["address_review"] = {k: reviewed[k] for k in ("reference", "stored", "member_id")}
+    if (not compact(roster["name"]) or compact(roster["name"]) not in compact(member["name"])
+            or not compact(roster["address"]) or not (reviewed or member_address_matches(
+                roster["address"], member["address"], roster["sheet_alias"]))):
         raise ValueError("Member identity differs from roster")
     return member
 
@@ -143,8 +191,10 @@ def normalize(payload):
     member = member_receipt(payload["member_note"], roster, as_lookup, as_update, signal)
     if payload["status"] == "completed" and (not member or not member["verified"]):
         raise ValueError("Missing member completion evidence")
-    if member and member["verified"] and payload["status"] != "completed":
-        raise ValueError("Inconsistent workflow completion")
+    if member and member["verified"]:
+        expected = "failed" if location_as_failure(as_lookup, as_update) else "completed"
+        if payload["status"] != expected:
+            raise ValueError("Inconsistent workflow completion")
     parsed = payload.get("parsed", {})
     if not isinstance(parsed, dict):
         raise ValueError("Invalid parsed input")
@@ -178,7 +228,8 @@ async def run(body: WorkflowInput):
             if not isinstance(schema, dict):
                 raise ValueError("Invalid workflow schema")
             policy = schema.get("input_schema", {}).get("properties", {}).get("workflow_version", {})
-            if policy.get("const") != "5":
+            note_policy = schema.get("input_schema", {}).get("properties", {}).get("member_note_mode", {})
+            if policy.get("const") != "5" or note_policy.get("const") != "prepend":
                 raise HTTPException(409, detail="Restart Agent Server to enable the unified workflow.")
             response = await client.post(f"{url}/runs/wait", json={
                 "assistant_id": "ax768_workflow",
