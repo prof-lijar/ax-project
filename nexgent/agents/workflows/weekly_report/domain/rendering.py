@@ -7,6 +7,7 @@ from typing import Literal
 
 from ax_contracts import (
     NarrativeGenerationMetadata,
+    WardSleepWeek,
     WardWeeklyMetrics,
     WardWeeklyMetricSnapshot,
     WardWeeklyReport,
@@ -74,7 +75,7 @@ def render_report(
 
     current = metrics.current
     previous = metrics.previous
-    sleep = _sleep_section(metrics)
+    sleep = render_sleep_section(current.sleep, previous.sleep)
     activity = assess_activity(metrics)
     environment = assess_environment(metrics)
     reception = assess_device_reception(current)
@@ -195,7 +196,7 @@ def render_report(
                 ),
             ),
         ),
-        guardian_actions=_guardian_actions(guardian_guides),
+        guardian_actions=render_guardian_actions(guardian_guides),
     )
     markdown = f"""# 주간 생활 리포트
 
@@ -336,8 +337,10 @@ def _awake_display(count: float | None) -> str:
     return "-" if count is None else f"{round(count, 1):g}회"
 
 
-def _sleep_section(metrics: WardWeeklyMetrics) -> WeeklyReportSleepSection:
-    current, previous = metrics.current.sleep, metrics.previous.sleep
+def render_sleep_section(
+    current: WardSleepWeek, previous: WardSleepWeek
+) -> WeeklyReportSleepSection:
+    """Render the same sleep section for new and historical reports."""
     finding = assess_sleep(current, previous)
     descriptions = [finding.description] if finding else []
     missing_duration = current.duration_minutes is None
@@ -464,7 +467,7 @@ def _has_humidity_data(snapshot: WardWeeklyMetricSnapshot) -> bool:
     )
 
 
-def _guardian_actions(guides: list[GuardianGuide]) -> WeeklyReportGuardianActions:
+def render_guardian_actions(guides: list[GuardianGuide]) -> WeeklyReportGuardianActions:
     if not guides:
         return WeeklyReportGuardianActions(
             empty_message="확인된 자료를 바탕으로 한 별도 행동 제안은 없어요.",

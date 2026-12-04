@@ -1,5 +1,7 @@
 # AX Project Documentation
 
+- [Weekly Report Sleep Backfill](08-implementation/weekly-report-sleep-backfill.md) covers archived report repair, migration, and verification.
+
 - [AX768 information new-address verification](08-implementation/ax768-information-new-address-verification.md): live map and structured LLM road-typo review before roster and Master writes.
 
 - [AX768 desktop response contract](../agents/docs/ax768-desktop-response-contract.md): shared response formatting, structured failures, production desktop parser checks and backend activation.
